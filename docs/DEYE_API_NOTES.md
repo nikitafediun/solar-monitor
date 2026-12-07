@@ -1,6 +1,6 @@
 # Deye Cloud OpenAPI: notes
 
-Status: collected from secondary sources (the developer portal's own pages, and open-source projects that use the API). The official docs page could not be read when these notes were written. **Verify against the live docs at https://developer.deyecloud.com and against a real response before relying on any detail.**
+Status: the "Confirmed from real responses" section below was checked against this account on 2026-12-07. The rest was collected from secondary sources (the developer portal's own pages, and open-source projects that use the API). The official docs page could not be read when these notes were written. **Verify against the live docs at https://developer.deyecloud.com and against a real response before relying on any detail.**
 
 ## Access
 
@@ -54,3 +54,15 @@ The Wi-Fi logger speaks the Solarman V5 protocol on TCP port 8899 and can be rea
 - `mnabelsi/deye`: self-hosted dashboard storing all measure points in MySQL.
 - `heavenknows1978/hass-deyecloud`: Home Assistant integration (polling interval and quota advice).
 - Official MCP tool docs: https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html
+
+## Confirmed from real responses (2026-12-07)
+
+Redacted copies are in `tests/fixtures/`. Base URL `https://eu1-developer.deyecloud.com` works for this EMEA account; no `companyId` was needed.
+
+- Every response has `code` (`"1000000"` on success), `msg`, `success`, `requestId` at the top level. There is **no `data` wrapper**: payload fields sit next to them.
+- `account/token`: top-level `accessToken`, `refreshToken`, `tokenType` (`bearer`), `expiresIn` in **seconds** (5183999, about 60 days), `scope`, `uid`.
+- `station/list` (body `page`, `size`): `total`, `stationList[]` with `id`, `name`, `locationLat`, `locationLng`, `locationAddress`, `regionNationId`, `regionTimezone`, `gridInterconnectionType`, `installedCapacity`, `startOperatingTime`, `createdDate`, `batterySOC`, `connectionStatus`, `generationPower`, `lastUpdateTime`, `contactPhone`, `ownerName`, `copilotState`. Times are unix seconds (floats). **Personal data:** name, address, coordinates, region, id.
+- `station/device` (body `stationIds`, `page`, `size`): `total`, `deviceListItems[]` with `deviceSn`, `deviceId`, `parentId`, `deviceType` (here COLLECTOR, INVERTER, BATTERY, BATTERY), `connectStatus`, `collectionTime`, `productId`, `stationId`. **Personal data:** serial numbers and ids.
+- `station/latest` (body `stationId`): `generationPower`, `consumptionPower`, `gridPower`, `purchasePower`, `wirePower`, `chargePower`, `dischargePower`, `batteryPower`, `batterySOC`, `irradiateIntensity`, `lastUpdateTime`. Several are `null` on this system (grid, purchase, charge, irradiance).
+- `device/latest` (body `deviceList`: up to 10 serials): `deviceDataList[]` with `deviceSn`, `deviceType`, `deviceState`, `collectionTime`, `dataList[]` of `{key, value, unit}`. `value` is always a string. The inverter sends 68 keys, for example `SOC`, `BatteryPower`, `TotalConsumptionPower`, `PVDailyPowerGenerationActive`, `DailyConsumption`, `DailyEnergyPurchased`, `TotalGridPower`, `GridRelayStatus`. Some keys contain spaces (`DC Temperature`, `Temperature- Battery`).
+- Not yet seen: an HTTP 429 or an error body, so error `code` values other than success are unknown.
