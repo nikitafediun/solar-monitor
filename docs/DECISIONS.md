@@ -39,3 +39,35 @@ HTTP is faked with a small `FakeSession` in `tests/conftest.py` instead of addin
 - The token is entered with `scripts/set_token.sh` (`read -s`, written with the `printf` builtin so it never appears in a process argument list). Other `.env` lines were changed by small scripts that edit one key and print only the key name, so no `.env` content was shown.
 - A test run (45 s, stopped with SIGINT) confirmed: one cycle collected data, exit code 0, no process left, and neither the token nor `api.telegram.org` URLs appear in the log.
 - Battery runtime uses the measured discharge power when available. Real data showed the battery giving 807 W while the house used 695 W; dividing by the house load overestimated the runtime by about 16 %.
+
+## 2026-12-07: Move to Cloudflare Workers (free plan)
+
+Why: the Python bot stops when the development laptop sleeps. The owner already uses Cloudflare's free tier. The Python version stays in `src/` as the reference implementation.
+
+Target: one TypeScript Worker in `worker/` with a Cron Trigger every 5 minutes (collector + alerts), a Telegram webhook (`/status`, `/today`) and a password-protected dashboard with a demo mode. Data in D1. Secrets only through `wrangler secret put`.
+
+Free plan limits checked in the official docs on 2026-12-07 and compared with this project:
+
+| Limit (Free) | Value | This project |
+|---|---|---|
+| Worker requests | 100,000/day | ~300 cron runs + bot + dashboard |
+| CPU per invocation (HTTP and Cron) | 10 ms | JSON of ~5 KB and a few SQL statements; to be measured in stage 1 |
+| Cron wall-clock | 15 min | waiting on fetch does not use CPU |
+| Subrequests per invocation | 50 | usually 2 (Deye), at most ~7 |
+| Cron Triggers per account | 5 | 1 |
+| D1 queries per invocation | 50 (a batch counts as 1) | ~5 |
+| D1 rows written | 100,000/day, index updates count | ~10 per run, ~3,000/day |
+| D1 rows read | 5 million/day | dashboard 7-day view reads a few thousand rows |
+| D1 database size | 500 MB | raw inverter JSON is ~4.2 KB per run (~1.3 MB/day), so raw JSON is kept 30 days; parsed columns (~20 MB/year) are kept |
+
+Consequences for the design:
+- One row per poll with ~15 parsed columns plus the raw JSON, instead of the Python version's 68 rows per reading (which would be ~40,000 writes/day with indexes).
+- Deye token (valid ~60 days) and the station/device lists are cached in D1.
+- At most two short retries on 429/5xx inside a run; the next cron run is the real retry.
+- Charts are aggregated in SQL, not in JavaScript, to stay inside 10 ms CPU.
+
+Stage 0 setup:
+- Node.js v26.14.0 LTS from nodejs.org (SHA-256 checked) in `~/.local`, no admin rights.
+- Wrangler 4, TypeScript, Vitest 5 with `@cloudflare/vitest-plugin` (tests run in local workerd).
+- D1 database `solar-monitor`, location hint `weur` (close to Deye's eu1 server). Its id in `wrangler.jsonc` is an identifier, not a secret.
+- npm did not run the install scripts of `esbuild` and `workerd`; tests and `wrangler` work without them.

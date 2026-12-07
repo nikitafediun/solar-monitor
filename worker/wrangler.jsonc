@@ -8,6 +8,15 @@
   // Non-secret settings only. Secrets go through `wrangler secret put`.
   "vars": {
     "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com"
-  }
-  // D1 binding is added after `wrangler d1 create` (stage 0, step 4).
+  },
+  // D1 database (created with `wrangler d1 create solar-monitor --location weur`).
+  // The id is an identifier, not a secret: it is useless without account access.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "solar-monitor",
+      "database_id": "0f9d4a2f-4e09-4f66-b37b-ece9c8cdef35",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
