@@ -4,7 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
-  // Cron Triggers run on UTC. Added in stage 1, when the collector exists.
+  // Cron Triggers run on UTC. Every 5 minutes: collector (+ daily cleanup at 03:00 UTC).
+  "triggers": { "crons": ["*/5 * * * *"] },
   // Non-secret settings only. Secrets go through `wrangler secret put`.
   "vars": {
     "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com"

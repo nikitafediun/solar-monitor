@@ -1,0 +1,84 @@
+/** D1 access: readings, small key/value cache, API call counter, retention. */
+import type { CachedToken, TokenStore } from "./deye";
+import type { ReadingRow } from "./parse";
+import { utcDay } from "./util";
+
+export const RAW_RETENTION_DAYS = 30;
+
+export async function kvGet<T>(db: D1Database, key: string): Promise<{ value: T; updatedAt: number } | null> {
+  const row = await db.prepare("SELECT value, updated_at FROM kv WHERE key = ?").bind(key).first<{
+    value: string;
+    updated_at: number;
+  }>();
+  if (!row) return null;
+  try {
+    return { value: JSON.parse(row.value) as T, updatedAt: row.updated_at };
+  } catch {
+    return null;
+  }
+}
+
+export function kvSetStatement(db: D1Database, key: string, value: unknown, now: number): D1PreparedStatement {
+  return db
+    .prepare(
+      "INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(key, JSON.stringify(value), now);
+}
+
+export async function kvSet(db: D1Database, key: string, value: unknown, now: number): Promise<void> {
+  await kvSetStatement(db, key, value, now).run();
+}
+
+/** Deye token cached in D1 (visible only inside this Cloudflare account; never logged). */
+export function d1TokenStore(db: D1Database, now: () => number): TokenStore {
+  return {
+    async load() {
+      const hit = await kvGet<CachedToken>(db, "deye_token");
+      return hit && hit.value.token ? hit.value : null;
+    },
+    async save(token) {
+      await kvSet(db, "deye_token", token, now());
+    },
+  };
+}
+
+export function insertReadingStatement(db: D1Database, row: ReadingRow): D1PreparedStatement {
+  const cols = Object.keys(row);
+  return db
+    .prepare(`INSERT OR IGNORE INTO readings (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+    .bind(...cols.map((c) => row[c] ?? null));
+}
+
+export function apiCallStatements(db: D1Database, calls: Map<string, number>, now: number): D1PreparedStatement[] {
+  const day = utcDay(now);
+  return [...calls].map(([endpoint, n]) =>
+    db
+      .prepare(
+        "INSERT INTO api_calls (day, endpoint, count) VALUES (?, ?, ?) " +
+          "ON CONFLICT (day, endpoint) DO UPDATE SET count = count + excluded.count",
+      )
+      .bind(day, endpoint, n),
+  );
+}
+
+/** Drop raw JSON older than the retention window; parsed columns stay. Returns rows changed. */
+export async function purgeOldRaw(db: D1Database, now: number, days = RAW_RETENTION_DAYS): Promise<number> {
+  const res = await db
+    .prepare(
+      "UPDATE readings SET station_raw = NULL, device_raw = NULL " +
+        "WHERE fetched_at < ? AND (station_raw IS NOT NULL OR device_raw IS NOT NULL)",
+    )
+    .bind(now - days * 86_400)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
+export async function apiCallsSince(db: D1Database, day: string): Promise<Record<string, number>> {
+  const { results } = await db
+    .prepare("SELECT endpoint, SUM(count) AS n FROM api_calls WHERE day >= ? GROUP BY endpoint ORDER BY endpoint")
+    .bind(day)
+    .all<{ endpoint: string; n: number }>();
+  return Object.fromEntries(results.map((r) => [r.endpoint, r.n]));
+}
