@@ -201,26 +201,30 @@ export function fmtDuration(seconds: number): string {
   return `${Math.floor(hours / 24)} д ${hours % 24} ч`;
 }
 
+/** One formatter per time zone: building an Intl.DateTimeFormat is the expensive part. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function localParts(ts: number, timeZone: string): Record<string, string> {
+  let f = formatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-GB", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+    formatters.set(timeZone, f);
+  }
+  return Object.fromEntries(f.formatToParts(new Date(ts * 1000)).map((p) => [p.type, p.value]));
+}
+
 /** Calendar parts of a unix time in a time zone. */
 export function zoned(ts: number, timeZone: string): { day: string; hm: string; dm: string } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    })
-      .formatToParts(new Date(ts * 1000))
-      .map((p) => [p.type, p.value]),
-  );
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, hm: `${parts.hour}:${parts.minute}`, dm: `${parts.day}.${parts.month}` };
+  const p = localParts(ts, timeZone);
+  return { day: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}`, dm: `${p.day}.${p.month}` };
 }
 
 /** Unix time of the local midnight that starts the day containing ts. */
 export function startOfLocalDay(ts: number, timeZone: string): number {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-      .formatToParts(new Date(ts * 1000))
-      .map((x) => [x.type, Number(x.value)]),
-  );
-  return ts - ((p.hour ?? 0) * 3600 + (p.minute ?? 0) * 60 + (p.second ?? 0));
+  const p = localParts(ts, timeZone);
+  return ts - (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second));
 }
 
 export function fmtAge(s: Snapshot): string {
