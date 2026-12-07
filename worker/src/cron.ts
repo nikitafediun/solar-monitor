@@ -7,7 +7,7 @@
  * Deye. The owner fixes the secret and removes the flag by hand (see README).
  */
 import { collectOnce, makeClient, type CycleResult } from "./collector";
-import { DeyeAuthError, type DeyeClientOptions } from "./deye";
+import { DeyeApiError, DeyeAuthError, type DeyeClientOptions } from "./deye";
 import { kvGet, kvSet } from "./store";
 
 export const PAUSE_KEY = "collect_paused";
@@ -29,7 +29,7 @@ export type RunOutcome =
   | { kind: "paused"; pause: PauseInfo }
   | { kind: "ok"; result: CycleResult }
   | { kind: "auth_rejected"; error: string; apiCalls: number }
-  | { kind: "failed"; error: string; apiCalls: number };
+  | { kind: "failed"; error: string; apiCalls: number; source: "deye" | "storage" | "other" };
 
 export async function runCollector(
   env: Env,
@@ -51,6 +51,7 @@ export async function runCollector(
       await kvSet(env.DB, PAUSE_KEY, { reason: "deye_login_rejected", error } satisfies PauseInfo, now());
       return { kind: "auth_rejected", error, apiCalls: client.totalCalls };
     }
-    return { kind: "failed", error, apiCalls: client.totalCalls };
+    const source = err instanceof DeyeApiError ? "deye" : /\bD1|SQLITE/i.test(error) ? "storage" : "other";
+    return { kind: "failed", error, apiCalls: client.totalCalls, source };
   }
 }

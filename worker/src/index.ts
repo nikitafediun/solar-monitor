@@ -1,12 +1,16 @@
 /**
  * solar-monitor on Cloudflare Workers.
  *
- * scheduled: collector (every 5 minutes) + daily cleanup of old raw JSON.
+ * scheduled: collector (every 5 minutes), alerts and the daily summary to
+ *   Telegram, daily cleanup of old raw JSON.
  * fetch: /health for now; Telegram webhook and dashboard come in later stages.
  * Logs are one JSON line per event and never contain secrets or tokens.
  */
 import "./env";
 import { runCollector } from "./cron";
+import { notify } from "./notify";
+import { loadSettings, telegramConfig } from "./settings";
+import { Telegram } from "./telegram";
 import { purgeOldRaw } from "./store";
 import { nowSeconds } from "./util";
 
@@ -53,8 +57,18 @@ export default {
           break;
         case "failed":
           console.error(JSON.stringify({ event: "collect_failed", error: out.error, api_calls: out.apiCalls }));
-          throw new Error("collect failed"); // mark the cron run as failed in the dashboard
+          break;
       }
+      const tg = telegramConfig(env as unknown as Record<string, unknown>);
+      if (tg) {
+        const settings = loadSettings(env as unknown as Record<string, unknown>);
+        const minute = new Date(controller.scheduledTime).getUTCMinutes();
+        const n = await notify(env.DB, new Telegram(tg.token), tg.chatId, out, settings, nowSeconds(), minute);
+        if (n.sent.length || n.failed.length) {
+          console.log(JSON.stringify({ event: "notify", sent: n.sent, failed: n.failed }));
+        }
+      }
+      if (out.kind === "failed") throw new Error("collect failed"); // mark the cron run as failed in the dashboard
     } finally {
       if (isCleanupRun(controller.scheduledTime)) {
         const cleared = await purgeOldRaw(env.DB, nowSeconds());

@@ -104,3 +104,12 @@ export async function dayStats(db: D1Database, fromTs: number): Promise<DayStats
     .first<DayStats>();
   return row ?? { n: 0, socMin: null, socMax: null, pvPeak: null };
 }
+
+/** Deye calls counted this UTC month ("YYYY-MM"). */
+export async function monthCalls(db: D1Database, month: string): Promise<number> {
+  const row = await db
+    .prepare("SELECT COALESCE(SUM(count), 0) AS n FROM api_calls WHERE day >= ? AND day < ?")
+    .bind(`${month}-01`, `${month}-32`)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}

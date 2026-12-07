@@ -11,7 +11,12 @@
     "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com",
     // Time zone of the house for "today" and the 21:00 summary. Not Deye's
     // regionTimezone: that is an installer setting and is wrong for this station.
-    "TIMEZONE": "Europe/Kyiv"
+    "TIMEZONE": "Europe/Kyiv",
+    "BATTERY_ALERT_PERCENT": "30",
+    "BATTERY_RESERVE_PERCENT": "20",
+    "STALE_DATA_MINUTES": "20",
+    "DAILY_SUMMARY_HOUR": "21",
+    "DEYE_MONTHLY_QUOTA": "100000"
   },
   // D1 database (created with `wrangler d1 create solar-monitor --location weur`).
   // The id is an identifier, not a secret: it is useless without account access.
