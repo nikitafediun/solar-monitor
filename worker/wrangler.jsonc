@@ -8,7 +8,10 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   // Non-secret settings only. Secrets go through `wrangler secret put`.
   "vars": {
-    "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com"
+    "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com",
+    // Time zone of the house for "today" and the 21:00 summary. Not Deye's
+    // regionTimezone: that is an installer setting and is wrong for this station.
+    "TIMEZONE": "Europe/Kyiv"
   },
   // D1 database (created with `wrangler d1 create solar-monitor --location weur`).
   // The id is an identifier, not a secret: it is useless without account access.

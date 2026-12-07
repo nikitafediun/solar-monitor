@@ -1,6 +1,7 @@
 /** D1 access: readings, small key/value cache, API call counter, retention. */
 import type { CachedToken, TokenStore } from "./deye";
 import type { ReadingRow } from "./parse";
+import type { DayStats, Reading } from "./status";
 import { utcDay } from "./util";
 
 export const RAW_RETENTION_DAYS = 30;
@@ -81,4 +82,25 @@ export async function apiCallsSince(db: D1Database, day: string): Promise<Record
     .bind(day)
     .all<{ endpoint: string; n: number }>();
   return Object.fromEntries(results.map((r) => [r.endpoint, r.n]));
+}
+
+/** Newest reading by the cloud's own timestamps (parsed columns only, no raw JSON). */
+export async function latestReading(db: D1Database): Promise<Reading | null> {
+  return db
+    .prepare(
+      "SELECT * FROM readings ORDER BY COALESCE(MAX(COALESCE(station_time, 0), COALESCE(device_time, 0)), fetched_at) DESC, id DESC LIMIT 1",
+    )
+    .first<Reading>();
+}
+
+/** Our own measurements since `fromTs` (local midnight), aggregated in SQL. */
+export async function dayStats(db: D1Database, fromTs: number): Promise<DayStats> {
+  const row = await db
+    .prepare(
+      "SELECT count(*) AS n, MIN(COALESCE(battery_soc, inv_soc)) AS socMin, MAX(COALESCE(battery_soc, inv_soc)) AS socMax, " +
+        "MAX(COALESCE(generation_power, inv_pv_power)) AS pvPeak FROM readings WHERE COALESCE(station_time, device_time, fetched_at) >= ?",
+    )
+    .bind(fromTs)
+    .first<DayStats>();
+  return row ?? { n: 0, socMin: null, socMax: null, pvPeak: null };
 }
