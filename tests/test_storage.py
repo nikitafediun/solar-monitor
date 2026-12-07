@@ -82,3 +82,23 @@ def test_file_database_is_created_with_parent_folder(tmp_path):
     with Storage(path) as storage:
         storage.record_api_call("/v1.0/station/latest", NOW)
     assert path.exists()
+
+
+def test_latest_device_reading_and_station_stats(db):
+    db.save_device_reading(load_fixture("device_latest.json")["deviceDataList"][0], NOW)
+    assert db.latest_device_reading()["collection_time"] == 1796666897
+
+    base = load_fixture("station_latest.json")
+    for i, (soc, pv) in enumerate([(40, 0), (75, 3200), (60, 1500)]):
+        db.save_station_reading(1, {**base, "batterySOC": soc, "generationPower": pv,
+                                    "lastUpdateTime": 1_000 + i * 300}, NOW)
+    stats = db.station_stats_since(1_300)
+    assert (stats["n"], stats["soc_min"], stats["soc_max"], stats["pv_peak"]) == (2, 60, 75, 3200)
+
+
+def test_alert_state_roundtrip(db):
+    assert db.get_alert_state("battery_low") is None
+    db.set_alert_state("battery_low", active=True, since=100, last_sent=100, detail="18")
+    db.set_alert_state("battery_low", active=True, since=100, last_sent=200, detail="17")
+    row = db.get_alert_state("battery_low")
+    assert (row["active"], row["since"], row["last_sent"], row["detail"]) == (1, 100, 200, "17")

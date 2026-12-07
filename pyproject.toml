@@ -7,7 +7,7 @@ name = "solar-monitor"
 version = "0.1.0"
 description = "Read-only monitoring for a Deye hybrid solar system via the Deye Cloud OpenAPI"
 requires-python = ">=3.11"
-dependencies = ["requests>=2.31", "python-dotenv>=1.0"]
+dependencies = ["requests>=2.31", "python-dotenv>=1.0", "python-telegram-bot~=22.8"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

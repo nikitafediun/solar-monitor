@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS device_points (
     PRIMARY KEY (reading_id, key)
 );
 
+CREATE TABLE IF NOT EXISTS alert_state (
+    name TEXT PRIMARY KEY,            -- battery_low, grid_off, stale_data
+    active INTEGER NOT NULL,          -- 1 while the condition holds
+    since INTEGER,                    -- unix seconds when it became active
+    last_sent INTEGER,                -- unix seconds of the last message about it
+    detail TEXT
+);
+
 CREATE TABLE IF NOT EXISTS api_calls (
     day TEXT NOT NULL,                -- UTC date, YYYY-MM-DD
     endpoint TEXT NOT NULL,
@@ -86,10 +94,16 @@ def utc_day(ts: float) -> str:
 
 
 class Storage:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, check_same_thread: bool = True) -> None:
+        """Open (and create) the database.
+
+        The bot runs the collector in a worker thread and answers commands in the
+        event loop thread, so it opens the connection with check_same_thread=False.
+        Python's sqlite3 module is built in serialized mode, which makes that safe.
+        """
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), check_same_thread=check_same_thread)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
@@ -176,19 +190,49 @@ class Storage:
             "SELECT * FROM station_readings ORDER BY last_update_time DESC, id DESC LIMIT 1"
         ).fetchone()
 
+    def latest_device_reading(self, device_sn: str | None = None) -> sqlite3.Row | None:
+        """Newest device reading (without its points), optionally of one device."""
+        where, args = ("WHERE device_sn = ?", (device_sn,)) if device_sn else ("", ())
+        return self.conn.execute(
+            f"SELECT id, device_sn, device_type, device_state, collection_time, fetched_at FROM device_readings "
+            f"{where} ORDER BY collection_time DESC, id DESC LIMIT 1",
+            args,
+        ).fetchone()
+
     def latest_device_points(self, device_sn: str | None = None) -> dict[str, sqlite3.Row]:
         """Data points of the newest device reading (optionally of one device), keyed by API key."""
-        where, args = ("WHERE device_sn = ?", (device_sn,)) if device_sn else ("", ())
-        row = self.conn.execute(
-            f"SELECT id FROM device_readings {where} ORDER BY collection_time DESC, id DESC LIMIT 1", args
-        ).fetchone()
+        row = self.latest_device_reading(device_sn)
         if row is None:
             return {}
         points = self.conn.execute("SELECT key, unit, value, value_num FROM device_points WHERE reading_id = ?",
                                    (row["id"],))
         return {p["key"]: p for p in points}
 
+    def station_stats_since(self, since: float) -> sqlite3.Row:
+        """Min/max battery SOC and peak PV power of station readings updated at or after `since`."""
+        return self.conn.execute(
+            "SELECT COUNT(*) AS n, MIN(battery_soc) AS soc_min, MAX(battery_soc) AS soc_max, "
+            "MAX(generation_power) AS pv_peak FROM station_readings WHERE last_update_time >= ?",
+            (int(since),),
+        ).fetchone()
+
+    # ----- alert state ---------------------------------------------------
+
+    def get_alert_state(self, name: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM alert_state WHERE name = ?", (name,)).fetchone()
+
+    def set_alert_state(self, name: str, *, active: bool, since: float | None, last_sent: float | None,
+                        detail: str | None = None) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO alert_state (name, active, since, last_sent, detail) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (name) DO UPDATE SET active = excluded.active, since = excluded.since, "
+                "last_sent = excluded.last_sent, detail = excluded.detail",
+                (name, int(active), None if since is None else int(since),
+                 None if last_sent is None else int(last_sent), detail),
+            )
+
     def count(self, table: str) -> int:
-        if table not in {"station_readings", "device_readings", "device_points", "api_calls"}:
+        if table not in {"station_readings", "device_readings", "device_points", "api_calls", "alert_state"}:
             raise ValueError(table)
         return self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
