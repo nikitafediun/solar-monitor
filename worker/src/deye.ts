@@ -31,6 +31,14 @@ export class DeyeApiError extends Error {
   }
 }
 
+/** The token request was answered but refused: wrong password, e-mail, appId or appSecret. */
+export class DeyeAuthError extends DeyeApiError {
+  constructor(message: string, status?: number, code?: string) {
+    super(message, status, code);
+    this.name = "DeyeAuthError";
+  }
+}
+
 export interface CachedToken {
   token: string;
   expiresAt: number; // unix seconds
@@ -109,16 +117,29 @@ export class DeyeClient {
         return stored.token;
       }
     }
-    const data = await this.post(
-      TOKEN_PATH,
-      {
-        appSecret: this.creds.appSecret,
-        email: this.creds.email,
-        password: await sha256Hex(this.creds.password),
-      },
-      { appId: this.creds.appId },
-      false,
-    );
+    let data: Json;
+    try {
+      data = await this.post(
+        TOKEN_PATH,
+        {
+          appSecret: this.creds.appSecret,
+          email: this.creds.email,
+          password: await sha256Hex(this.creds.password),
+        },
+        { appId: this.creds.appId },
+        false,
+      );
+    } catch (err) {
+      // An API-level refusal (or a 4xx other than 429) means the credentials are wrong.
+      // Network errors and 5xx stay DeyeApiError: those are worth retrying later.
+      if (
+        err instanceof DeyeApiError &&
+        (err.code !== undefined || (err.status !== undefined && err.status >= 400 && err.status < 500 && err.status !== 429))
+      ) {
+        throw new DeyeAuthError(err.message, err.status, err.code);
+      }
+      throw err;
+    }
     const token = data["accessToken"];
     if (typeof token !== "string" || token === "") {
       throw new DeyeApiError("token response has no accessToken", undefined, String(data["code"] ?? ""));

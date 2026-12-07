@@ -71,3 +71,11 @@ Stage 0 setup:
 - Wrangler 4, TypeScript, Vitest 5 with `@cloudflare/vitest-plugin` (tests run in local workerd).
 - D1 database `solar-monitor`, location hint `weur` (close to Deye's eu1 server). Its id in `wrangler.jsonc` is an identifier, not a secret.
 - npm did not run the install scripts of `esbuild` and `workerd`; tests and `wrangler` work without them.
+
+## 2026-12-07: Stage 1 deployed; pause after a rejected Deye login
+
+- The first cron runs after deploy were refused by Deye with code `2101025` "Incorrect password", and the third reply said "2 attempt remaining": Deye locks an account after a few wrong passwords. A collector retrying every 5 minutes would have locked it within 15 minutes.
+- Immediate action: cron trigger removed and a `collect_paused` flag set in D1, so no fourth attempt was made.
+- Permanent fix: a refused token request raises `DeyeAuthError` (API error code, or 4xx other than 429). The cron run then stores `collect_paused` and later runs stop before calling Deye. Network errors and 5xx do not pause: those are retried by the next run.
+- The Python version logged in with the values in `.env`, so the Worker secrets are now copied from `.env` by `worker/scripts/push-deye-secrets.sh` through a pipe, instead of being typed again. The owner removes the flag by hand after that (README). In stage 2 the pause also sends a Telegram message.
+- CPU time of the failed runs was 3 to 6 ms (limit 10 ms). The CPU time of a normal run is measured after the secrets are fixed.

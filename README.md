@@ -35,6 +35,52 @@ Safety and quota rules built into the client:
 - Poll interval below 2 minutes is rejected. At the default 5 minutes the loop uses about 580 calls a day (~17,500 a month) against a published limit of about 100,000 a month.
 - Raw JSON of every reading is kept, so nothing is lost if parsing changes later.
 
+## Cloudflare Workers version (in progress)
+
+The project is moving to Cloudflare's free plan so it runs 24/7 without the Mac. The TypeScript Worker lives in `worker/`; the Python version in `src/` stays as the reference implementation.
+
+```
+Deye inverter --(Wi-Fi logger)--> Deye Cloud
+                                      ^
+                 read-only HTTPS,     |  2 calls per run
+                 token cached in D1   |
+   Cron Trigger */5 * * * *  -->  Worker (worker/src/index.ts)  -->  D1 "solar-monitor"
+                                                                     readings, kv, api_calls
+```
+
+Done so far (stage 1): the cron collector. Coming next: shared status/alert logic, Telegram webhook, dashboard.
+
+Setup, from `worker/` (Node.js 22.12+):
+
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 migrations apply solar-monitor --remote
+npx wrangler deploy
+npx wrangler secret put DEYE_APP_ID        # then DEYE_APP_SECRET, DEYE_EMAIL, DEYE_PASSWORD
+```
+
+Secrets are only set with `wrangler secret put`; nothing secret is in `wrangler.jsonc` or git. Until all four Deye secrets exist, cron runs are skipped without calling Deye.
+
+Check it:
+
+```bash
+npm test                                    # vitest in local workerd, fake fetch, local D1
+npx wrangler tail solar-monitor             # live logs: one JSON line per run
+npx wrangler d1 execute solar-monitor --remote --command "SELECT datetime(fetched_at,'unixepoch') AS t, battery_soc, consumption_power, grid_relay FROM readings ORDER BY id DESC LIMIT 5"
+```
+
+### If Deye rejects the login
+
+Deye locks an account after a few wrong passwords. So when the token request is refused, the Worker writes a `collect_paused` flag to D1 and every later cron run stops before calling Deye (log line `collect_paused`). To recover, from the project folder:
+
+```bash
+./worker/scripts/push-deye-secrets.sh       # copies DEYE_* from .env into Worker secrets; prints key names only
+cd worker && npx wrangler d1 execute solar-monitor --remote --command "DELETE FROM kv WHERE key = 'collect_paused'"
+```
+
+The next cron run (within 5 minutes) tries once more. If it is refused again, the flag comes back and nothing else happens.
+
 ## Setup (macOS)
 
 Needs Python 3.11 or newer. Without Homebrew, [uv](https://docs.astral.sh/uv/) can install it in your user folder:
