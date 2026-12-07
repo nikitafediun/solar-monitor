@@ -145,6 +145,7 @@ class BatteryEstimate:
     capacity_kwh: float
     capacity_source: str
     drain_kw: float
+    drain_source: str = "нагрузка минус солнце"
     pv_covers_load: bool = False
 
 
@@ -160,15 +161,25 @@ def battery_capacity_kwh(snap: Snapshot, override_kwh: float | None = None) -> t
 
 def estimate_battery(snap: Snapshot, reserve_percent: float,
                      capacity_override_kwh: float | None = None) -> BatteryEstimate | None:
-    """Rough runtime: (SOC − reserve) × capacity ÷ (load − PV). None if data is missing."""
+    """Rough runtime: (SOC − reserve) × capacity ÷ drain. None if data is missing.
+
+    Drain is the measured battery discharge power when the battery is
+    discharging (it includes the inverter's own losses, ~110 W more than the
+    house load in real data); otherwise load − PV.
+    """
     soc, load = snap.battery_soc, snap.load_power
     capacity = battery_capacity_kwh(snap, capacity_override_kwh)
-    if soc is None or load is None or capacity is None:
+    if soc is None or capacity is None:
         return None
-    pv = snap.pv_power or 0.0
-    drain_kw = (load - pv) / 1000
+    flow = snap.battery_flow
+    if flow is not None and flow[0] == "discharge" and flow[1] > 0:
+        drain_kw, source = flow[1] / 1000, "разряд батареи сейчас"
+    elif load is not None:
+        drain_kw, source = (load - (snap.pv_power or 0.0)) / 1000, "нагрузка минус солнце"
+    else:
+        return None
     est = BatteryEstimate(hours=None, soc=soc, reserve=reserve_percent, capacity_kwh=capacity[0],
-                          capacity_source=capacity[1], drain_kw=drain_kw)
+                          capacity_source=capacity[1], drain_kw=drain_kw, drain_source=source)
     if drain_kw <= 0:
         est.pv_covers_load = True
         return est
@@ -247,7 +258,7 @@ def battery_lines(snap: Snapshot, reserve_percent: float, capacity_override_kwh:
         lines.append(f"  Хватит примерно на {fmt_duration(est.hours * 3600)}")
         lines.append(
             f"  (примерно: ({est.soc:.0f}% − {est.reserve:.0f}% резерв) × {_dec(est.capacity_kwh)} кВт·ч"
-            f" [{est.capacity_source}] ÷ {_dec(est.drain_kw, 2)} кВт (нагрузка минус солнце);"
+            f" [{est.capacity_source}] ÷ {_dec(est.drain_kw, 2)} кВт ({est.drain_source});"
             f" при неизменной нагрузке)"
         )
     return lines

@@ -48,20 +48,28 @@ def test_grid_on_for_any_other_relay_value(storage):
 def test_battery_estimate_math(storage):
     snap = snapshot(storage)
     est = estimate_battery(snap, reserve_percent=20)
-    # capacity 200 Ah x 51.77 V = 10.354 kWh; usable (52-20)% = 3.313 kWh; drain 0.704 kW
+    # capacity 200 Ah x 51.77 V = 10.354 kWh; usable (52-20)% = 3.313 kWh;
+    # drain = measured discharge 816 W (house load is 704 W, the rest is inverter losses)
     assert est.capacity_kwh == pytest.approx(10.354)
-    assert est.hours == pytest.approx(0.32 * 10.354 / 0.704)
+    assert est.drain_source == "разряд батареи сейчас"
+    assert est.hours == pytest.approx(0.32 * 10.354 / 0.816)
 
 
 def test_battery_estimate_with_capacity_override_and_pv(storage):
-    station = {**load_fixture("station_latest.json"), "generationPower": 204.0}
-    est = estimate_battery(snapshot(storage, station=station), reserve_percent=20, capacity_override_kwh=10)
+    # no discharge reported: fall back to load - PV
+    station = {**load_fixture("station_latest.json"), "generationPower": 204.0, "dischargePower": None,
+               "batteryPower": None}
+    device = device_item(BatteryPower=None)
+    est = estimate_battery(snapshot(storage, station=station, device=device), reserve_percent=20,
+                           capacity_override_kwh=10)
     assert est.capacity_source == "BATTERY_CAPACITY_KWH из .env"
+    assert est.drain_source == "нагрузка минус солнце"
     assert est.hours == pytest.approx(3.2 / 0.5)
 
 
 def test_battery_estimate_when_sun_covers_load(storage):
-    station = {**load_fixture("station_latest.json"), "generationPower": 3000.0}
+    station = {**load_fixture("station_latest.json"), "generationPower": 3000.0, "dischargePower": None,
+               "batteryPower": -2200.0}
     est = estimate_battery(snapshot(storage, station=station), reserve_percent=20)
     assert est.pv_covers_load is True and est.hours is None
 
@@ -76,8 +84,8 @@ def test_status_text(storage):
     assert "Солнце: 0 Вт" in text
     assert "Потребление дома: 704 Вт" in text
     assert "Батарея: 52%, разряжается 816 Вт" in text
-    assert "Хватит примерно на 4 ч 42 мин" in text
-    assert "примерно: (52% − 20% резерв) × 10,4 кВт·ч [200 А·ч × 51,8 В]" in text
+    assert "Хватит примерно на 4 ч 04 мин" in text
+    assert "примерно: (52% − 20% резерв) × 10,4 кВт·ч [200 А·ч × 51,8 В] ÷ 0,82 кВт (разряд батареи сейчас)" in text
     assert "Сеть (вход GRID): нет (реле: Break)" in text
     assert "Солнце за сегодня: 0,4 кВт·ч" in text
     assert "(2 мин назад)" in text

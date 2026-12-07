@@ -32,3 +32,10 @@ HTTP is faked with a small `FakeSession` in `tests/conftest.py` instead of addin
 
 - The owner has a generator but does not know which input (GEN or GRID) it uses, and it did not run today. The inverter still reported `GenDailyRunTime` ≈ 13 h with `DailyProductionGenerator` = 0, so run time is not treated as generator work. `/today` shows it on its own line as "счётчик инвертора, значение неясно". A generator line appears only with GEN voltage/frequency or generator energy.
 - Low-battery alert at 30 %, battery reserve for the runtime estimate stays 20 %, so the alert comes before the inverter stops discharging.
+
+## 2026-12-07: Running and secrets handling for the bot
+
+- `run.sh` is the single entry point: it `exec`s the bot (which also runs the collector), so Ctrl+C reaches Python and the bot stops cleanly. Log in `data/logs/bot.log` with rotation.
+- The token is entered with `scripts/set_token.sh` (`read -s`, written with the `printf` builtin so it never appears in a process argument list). Other `.env` lines were changed by small scripts that edit one key and print only the key name, so no `.env` content was shown.
+- A test run (45 s, stopped with SIGINT) confirmed: one cycle collected data, exit code 0, no process left, and neither the token nor `api.telegram.org` URLs appear in the log.
+- Battery runtime uses the measured discharge power when available. Real data showed the battery giving 807 W while the house used 695 W; dividing by the house load overestimated the runtime by about 16 %.

@@ -73,14 +73,14 @@ saved: 1 new station reading(s), 1 new device reading(s); API calls this cycle: 
 ## Telegram bot
 
 1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a username ending in `bot`. BotFather replies with a token like `123456789:AA...`.
-2. Put it into `.env` as `TELEGRAM_BOT_TOKEN=...`.
-3. Open your new bot in Telegram and press **Start** (or send `/start`).
+2. Run `./scripts/set_token.sh` and paste the token. Input is hidden; the script writes only the `TELEGRAM_BOT_TOKEN=` line of `.env` and prints nothing.
+3. Open your new bot in Telegram and send `/start` (type it; the Start button is only shown the first time).
 4. Run `python -m solar_monitor.bot --whoami`. It prints the chat ids that wrote to the bot; put yours into `.env` as `TELEGRAM_ALLOWED_CHAT_ID=...`.
-5. Run `python -m solar_monitor.bot`. It sends "Бот запущен", answers `/status`, `/today`, `/help`, collects data every `POLL_INTERVAL_MINUTES` and sends alerts. Ctrl+C stops it.
+5. Run `./run.sh`. It starts the bot, which sends "Бот запущен", answers `/status`, `/today`, `/help`, collects data every `POLL_INTERVAL_MINUTES` and sends alerts. One command runs everything; there is no separate collector process. Ctrl+C stops it. The log goes to the terminal and to `data/logs/bot.log` (rotated at 1 MB, 3 files kept).
 
 Every update whose chat id is not `TELEGRAM_ALLOWED_CHAT_ID` is dropped before any command runs.
 
-`/status` shows PV, home load, battery SOC and direction, an **approximate** battery runtime, grid state, today's PV energy and how old the data is. The runtime is `(SOC − BATTERY_RESERVE_PERCENT) × capacity ÷ (load − PV)`, where capacity is the inverter's `BatteryRatedCapacity × BatteryVoltage` (about 10.4 kWh here) unless `BATTERY_CAPACITY_KWH` is set. The formula is printed next to the number.
+`/status` shows PV, home load, battery SOC and direction, an **approximate** battery runtime, grid state, today's PV energy and how old the data is. The runtime is `(SOC − BATTERY_RESERVE_PERCENT) × capacity ÷ drain`. Drain is the measured battery discharge power while the battery is discharging (it is about 110 W above the house load here: inverter losses), otherwise load − PV. Capacity is the inverter's `BatteryRatedCapacity × BatteryVoltage` (about 10.4 kWh here) unless `BATTERY_CAPACITY_KWH` is set. The formula is printed next to the number.
 
 Alerts (state and cooldown stored in SQLite, so restarts do not resend them):
 
@@ -109,6 +109,8 @@ src/solar_monitor/collector.py     CLI: --once, loop, --stats
 src/solar_monitor/status.py        /status and /today texts, battery runtime estimate
 src/solar_monitor/alerts.py        alert rules with cooldown
 src/solar_monitor/bot.py           Telegram bot (python-telegram-bot 22)
+run.sh                             start bot + collector, log to data/logs/bot.log
+scripts/set_token.sh               store the BotFather token in .env with hidden input
 tests/                             pytest suite, fixtures are redacted real responses
 docs/DEYE_API_NOTES.md             what the API really returns
 docs/DECISIONS.md                  decisions and why
