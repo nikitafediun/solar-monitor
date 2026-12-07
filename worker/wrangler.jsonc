@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "solar-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // Cron Triggers run on UTC. Added in stage 1, when the collector exists.
+  // Non-secret settings only. Secrets go through `wrangler secret put`.
+  "vars": {
+    "DEYE_BASE_URL": "https://eu1-developer.deyecloud.com"
+  }
+  // D1 binding is added after `wrangler d1 create` (stage 0, step 4).
+}
