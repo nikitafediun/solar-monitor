@@ -87,3 +87,20 @@ export async function freshDb(): Promise<D1Database> {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   return env.DB;
 }
+
+/** Sign Mini App initData the way Telegram does (independent of src/webapp-auth.ts). */
+export async function signInitData(fields: Record<string, string>, token = "TEST"): Promise<string> {
+  const enc = new TextEncoder();
+  const key = (k: BufferSource) => crypto.subtle.importKey("raw", k, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", await key(enc.encode("WebAppData")), enc.encode(token));
+  const check = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join("\n");
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await key(secret), enc.encode(check)));
+  const hash = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+export const initDataFields = (userId: number, authDate: number) => ({
+  auth_date: String(authDate),
+  query_id: "AAH-test",
+  user: JSON.stringify({ id: userId, first_name: "Test" }),
+});
