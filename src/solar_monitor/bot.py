@@ -14,10 +14,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import logging.handlers
 import os
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from dotenv import find_dotenv, load_dotenv
@@ -212,15 +214,28 @@ async def whoami(token: str) -> str:
 
 # ----- entry point ---------------------------------------------------------------
 
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def configure_logging(*, verbose: bool = False, log_file: Path | None = None) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.handlers.RotatingFileHandler(log_file, maxBytes=1_000_000, backupCount=3,
+                                                             encoding="utf-8"))
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format=LOG_FORMAT,
+                        handlers=handlers, force=True)
+    quiet_http_loggers()
+
+
 def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m solar_monitor.bot", description=__doc__.split("\n")[0])
     parser.add_argument("--whoami", action="store_true", help="print chat ids that wrote to the bot, then exit")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--log-file", type=Path, help="also write the log to this file (rotated at 1 MB, 3 kept)")
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    quiet_http_loggers()
+    configure_logging(verbose=args.verbose, log_file=args.log_file)
 
     if env is None:
         load_dotenv(find_dotenv(usecwd=True))

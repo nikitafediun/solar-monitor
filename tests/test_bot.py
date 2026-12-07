@@ -160,3 +160,18 @@ def test_main_reports_missing_bot_settings(capsys):
 
 def test_main_whoami_needs_token(capsys):
     assert main(["--whoami"], env={}) == 2
+
+
+def test_configure_logging_writes_file_and_keeps_http_quiet(tmp_path):
+    from solar_monitor.bot import configure_logging
+
+    log_file = tmp_path / "logs" / "bot.log"
+    configure_logging(log_file=log_file)
+    logging.getLogger("solar_monitor.bot").info("hello from test")
+    logging.getLogger("httpx").info("POST https://api.telegram.org/bot123:SECRET/getMe")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    text = log_file.read_text()
+    assert "hello from test" in text
+    assert "SECRET" not in text
+    configure_logging()  # back to console only for the other tests
