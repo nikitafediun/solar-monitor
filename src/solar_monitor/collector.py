@@ -142,8 +142,8 @@ class Collector:
 
 
 def build(config: Config, *, session: Any = None, clock: Callable[[], float] = time.time,
-          sleep: Callable[[float], None] = time.sleep) -> tuple[Collector, Storage]:
-    storage = Storage(config.db_path)
+          sleep: Callable[[float], None] = time.sleep, check_same_thread: bool = True) -> tuple[Collector, Storage]:
+    storage = Storage(config.db_path, check_same_thread=check_same_thread)
     client = DeyeClient(
         config.base_url, config.app_id, config.app_secret, config.email, config.password,
         session=session, clock=clock, sleep=sleep,
@@ -204,6 +204,12 @@ def format_stats(storage: Storage, now: float) -> str:
     return "\n".join(lines)
 
 
+def quiet_http_loggers() -> None:
+    """HTTP libraries log request URLs at INFO; the Telegram URL contains the bot token."""
+    for name in ("urllib3", "httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def run_loop(collector: Collector, interval_seconds: float, *, clock: Callable[[], float] = time.time,
              sleep: Callable[[float], None] = time.sleep, max_cycles: int | None = None) -> None:
     cycles = 0
@@ -229,7 +235,7 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    logging.getLogger("urllib3").setLevel(logging.WARNING)  # never log request URLs/headers
+    quiet_http_loggers()
 
     if env is None:
         load_dotenv(find_dotenv(usecwd=True))
