@@ -97,7 +97,7 @@ h1 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
 .ring { width: 112px; height: 112px; flex: none; }
 .ring circle { fill: none; stroke-width: 10; }
 .ring .track { stroke: var(--card); }
-.ring .arc { stroke: var(--hint); stroke-linecap: round; stroke-dasharray: 0 289; transition: stroke-dasharray .4s; }
+.ring .arc { stroke: var(--hint); stroke-linecap: round; stroke-dasharray: 0 289; }
 .ring .arc.green { stroke: var(--green); } .ring .arc.amber { stroke: var(--amber); } .ring .arc.red { stroke: var(--red); }
 .ring text { font-size: 26px; font-weight: 600; fill: var(--text); text-anchor: middle; dominant-baseline: central; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }

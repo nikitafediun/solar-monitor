@@ -101,3 +101,12 @@ Stage 0 setup:
 - Access (stage 4) was built together with the page, so the data API was never public: `POST /api/dashboard` needs `Authorization: tma <initData>`. The signature is checked as documented by Telegram (data-check-string of all fields except `hash`, secret = HMAC-SHA256("WebAppData", bot token), constant-time compare), `auth_date` must be under 24 h old and `user.id` must be the owner. No password.
 - Demo mode (`GET /api/dashboard?demo=1`) never reads D1: it builds a made-up reading and curves, so screenshots for the README contain no real data.
 - Migration `0002` adds an index on `readings.fetched_at`; the 24 h, 7 day and "today" queries filter on that column instead of scanning the table. Cost: one more row write per reading.
+
+## 2026-12-08: Stage 5, health check and pre-publication review
+
+- `/health` is 200 only if the last successful collection is at most 15 minutes old, else 503. The mark (`kv.last_collect`) is written in the same D1 batch as the readings, so it moves only when data was really saved. The answer contains only the age, nothing about the house. UptimeRobot (free, 5 min) watches it; setup steps are in the README.
+- README rewritten around the Worker, with an "Operations" table: every message the bot can send, what it means and what to do.
+- Screenshots come from demo mode only (made-up data, no URL visible). The ring's CSS animation was removed: it added nothing and left screenshots half-drawn.
+- `scripts/check_publish.py` searches all tracked files and every commit for `.env` values (and the password's SHA-256), the personal fields of the real Deye responses in `data/`, bot tokens, `*.workers.dev` subdomains and e-mail addresses, printing only what kind was found. Run by Claude without `.env`: nothing found in 26 commits. The `.env` part is run by the owner (project rule: Claude does not open `.env`).
+- Commit author e-mail is a personal address; it becomes public with the history. Owner's decision whether to switch to the GitHub noreply address before the first push.
+- Deye Developer Agreement: its text is shown only after signing in to the developer portal, so it could not be reviewed automatically. The owner checks it before publishing.

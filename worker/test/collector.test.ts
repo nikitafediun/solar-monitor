@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { collectOnce, INVENTORY_TTL_SECONDS } from "../src/collector";
+import { collectOnce, INVENTORY_TTL_SECONDS, LAST_COLLECT_KEY } from "../src/collector";
 import { isCleanupRun } from "../src/index";
-import { apiCallsSince, purgeOldRaw } from "../src/store";
+import { apiCallsSince, kvGet, purgeOldRaw } from "../src/store";
 import { addHappyPath, Clock, FakeFetch, fixtures, freshDb, json, makeTestClient, T0 } from "./helpers";
 
 const count = async (db: D1Database, sql: string) => (await db.prepare(sql).first<{ n: number }>())!.n;
@@ -17,6 +17,7 @@ describe("collectOnce", () => {
     const row = await db.prepare("SELECT * FROM readings").first<Record<string, unknown>>();
     expect(row).toMatchObject({ station_id: 100001, battery_soc: 52, inv_soc: 52, grid_relay: "Break", pv_today_kwh: 0.4 });
     expect(f.requests.find((q) => q.path === "/v1.0/device/latest")!.body).toEqual({ deviceList: ["SN-INVERTER-02"] });
+    expect((await kvGet<number>(db, LAST_COLLECT_KEY))!.updatedAt).toBe(T0); // the /health mark
   });
 
   it("uses the cached token and inventory on the next run: 2 calls", async () => {

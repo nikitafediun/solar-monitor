@@ -11,12 +11,13 @@ import "./env";
 import { APP_CSP, APP_CSS, APP_HTML, APP_JS } from "./app-page";
 import { handleUpdate, SECRET_HEADER, secretMatches } from "./bot";
 import { buildDashboard, demoReading, demoSeries } from "./dashboard";
+import { LAST_COLLECT_KEY } from "./collector";
 import { runCollector } from "./cron";
 import { notify } from "./notify";
 import { loadSettings, telegramConfig } from "./settings";
 import { Telegram } from "./telegram";
 import { checkInitData } from "./webapp-auth";
-import { hourlySoc, latestReading, purgeOldRaw, socSeries } from "./store";
+import { hourlySoc, kvGet, latestReading, purgeOldRaw, socSeries } from "./store";
 import { nowSeconds } from "./util";
 
 export { missingSecrets } from "./cron";
@@ -30,9 +31,7 @@ export function isCleanupRun(scheduledTimeMs: number): boolean {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/health") {
-      return Response.json({ ok: true, service: "solar-monitor" });
-    }
+    if (url.pathname === "/health") return health(env);
     if (url.pathname === "/telegram" && request.method === "POST") {
       return telegramWebhook(request, env, url);
     }
@@ -162,4 +161,26 @@ async function dashboardApi(request: Request, env: Env, url: URL): Promise<Respo
   ]);
   const week = hours.filter((h) => h.soc !== null).map((h) => ({ t: h.hour * 3600 + 1800, soc: Math.round(h.soc! * 10) / 10 }));
   return noStore(buildDashboard(reading, day, week, settings, now));
+}
+
+/** A collection older than this makes /health fail (UptimeRobot then alerts). */
+export const HEALTH_MAX_AGE_SECONDS = 15 * 60;
+
+/**
+ * 200 only if the last successful collection is at most 15 minutes old,
+ * otherwise 503. Public, so it says nothing about the house: only the age.
+ */
+async function health(env: Env): Promise<Response> {
+  let age: number | null = null;
+  try {
+    const last = await kvGet<number>(env.DB, LAST_COLLECT_KEY);
+    if (last) age = nowSeconds() - last.updatedAt;
+  } catch {
+    // D1 unreachable: unhealthy
+  }
+  const ok = age !== null && age <= HEALTH_MAX_AGE_SECONDS;
+  return Response.json(
+    { ok, service: "solar-monitor", last_collect_age_seconds: age },
+    { status: ok ? 200 : 503, headers: { "cache-control": "no-store" } },
+  );
 }

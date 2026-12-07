@@ -7,10 +7,12 @@
  */
 import { DeyeClient, type DeyeClientOptions } from "./deye";
 import { buildReading, type Json } from "./parse";
-import { apiCallStatements, d1TokenStore, insertReadingStatement, kvGet, kvSet } from "./store";
+import { apiCallStatements, d1TokenStore, insertReadingStatement, kvGet, kvSet, kvSetStatement } from "./store";
 import { toInt } from "./util";
 
 export const INVENTORY_TTL_SECONDS = 6 * 3600;
+/** kv key with the time of the last successful collection (read by /health). */
+export const LAST_COLLECT_KEY = "last_collect";
 export const DEVICE_TYPES_TO_READ = new Set(["INVERTER"]);
 
 export interface Inventory {
@@ -82,8 +84,9 @@ export async function collectOnce(db: D1Database, client: DeyeClient, now: () =>
     });
     result.stations = stationData.length;
     if (inserts.length) {
-      const res = await db.batch(inserts);
-      result.newReadings = res.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+      // the /health mark goes in the same batch: it is set only if the readings were saved
+      const res = await db.batch([...inserts, kvSetStatement(db, LAST_COLLECT_KEY, fetchedAt, now())]);
+      result.newReadings = res.slice(0, inserts.length).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
     }
     return result;
   } finally {

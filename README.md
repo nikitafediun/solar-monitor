@@ -1,197 +1,183 @@
 # solar-monitor
 
-Read-only monitoring for a home Deye hybrid solar system (8 kW inverter, 10 kWh battery) through the official Deye Cloud OpenAPI. A collector stores readings in SQLite and a Telegram bot answers `/status` and `/today` and sends alerts.
+Read-only monitoring for a home Deye hybrid solar system (8 kW inverter, 10 kWh battery) through the official Deye Cloud OpenAPI. It runs 24/7 on Cloudflare's free plan: a cron job collects readings every 5 minutes, a Telegram bot answers questions and sends alerts, and a Telegram Mini App shows a dashboard. Everything is controlled from Telegram; no computer at home has to stay on.
 
-Status: Phase 2 (Telegram bot) done. See `CLAUDE.md` for the full plan.
+| Dark theme | Light theme | 7 days |
+|---|---|---|
+| ![Dashboard, dark theme](docs/screenshots/dashboard-demo-dark.png) | ![Dashboard, light theme](docs/screenshots/dashboard-demo-light.png) | ![Dashboard, 7 day chart](docs/screenshots/dashboard-demo-7days.png) |
 
-## How it works
+Screenshots are from the demo mode (`/app?demo=1`): the values are made up.
 
-```
-Deye inverter --(Wi-Fi logger, every ~5 min)--> Deye Cloud
-                                                    |
-                         HTTPS, read-only OpenAPI   v
-                     solar_monitor.collector  -->  data/solar.db (SQLite)
-                              ^                           |
-                              | every 5 min               v
-                     solar_monitor.bot  <------  status.py / alerts.py
-                              |
-                              v
-                       Telegram (owner's chat only)
-```
+## Architecture
 
-Each collection cycle makes two API calls:
-
-| Call | What is stored |
-|---|---|
-| `POST /v1.0/station/latest` | Station totals: PV, load, grid, battery power, battery SOC (table `station_readings`) |
-| `POST /v1.0/device/latest` (inverter only) | All 68 data points the inverter reports, as key/unit/value (table `device_points`) |
-
-The station and device lists are cached and re-read every 6 hours. The access token (valid about 60 days) is kept in memory and renewed before it expires. Every HTTP request, retries included, is counted per day in the `api_calls` table.
-
-Safety and quota rules built into the client:
-
-- Only monitoring endpoints are allowed; control endpoints (`/order/...`, `/strategy/...`) are refused before any request is made.
-- Exponential backoff on HTTP 429, 5xx and network errors (honours `Retry-After`).
-- Poll interval below 2 minutes is rejected. At the default 5 minutes the loop uses about 580 calls a day (~17,500 a month) against a published limit of about 100,000 a month.
-- Raw JSON of every reading is kept, so nothing is lost if parsing changes later.
-
-## Cloudflare Workers version (in progress)
-
-The project is moving to Cloudflare's free plan so it runs 24/7 without the Mac. The TypeScript Worker lives in `worker/`; the Python version in `src/` stays as the reference implementation.
-
-```
-Deye inverter --(Wi-Fi logger)--> Deye Cloud
-                                      ^
-                 read-only HTTPS,     |  2 calls per run
-                 token cached in D1   |
-   Cron Trigger */5 * * * *  -->  Worker (worker/src/index.ts)  -->  D1 "solar-monitor"
-                                                                     readings, kv, api_calls
+```mermaid
+flowchart LR
+  inv["Deye inverter<br/>+ Wi-Fi logger"] -->|every 3-5 min| cloud["Deye Cloud<br/>OpenAPI"]
+  subgraph cf["Cloudflare (free plan)"]
+    cron["Cron Trigger<br/>every 5 min"] --> worker["Worker<br/>(TypeScript)"]
+    worker <--> d1[("D1 (SQLite)<br/>readings, kv, api_calls")]
+  end
+  worker -->|read-only HTTPS,<br/>2 calls per run| cloud
+  tg["Telegram"] -->|webhook + secret header| worker
+  worker -->|answers, alerts,<br/>21:00 summary| tg
+  tg -->|Mini App + signed initData| worker
+  up["UptimeRobot"] -->|GET /health| worker
 ```
 
-Done so far:
-- stage 1: the cron collector (2 Deye calls per run, token and device list cached in D1);
-- stage 2: the Telegram bot on a webhook (`/status`, `/today`, `/ping`, buttons Статус / Сегодня / Батарея / График / «Открыть дашборд»), alerts (battery below 30 %, grid lost and back, no data for 20 minutes), failure alerts (Deye not answering, login rejected, 80 % of the monthly quota, D1 write errors) and a daily summary at 21:00 Europe/Kyiv.
-- stage 3: the dashboard as a Telegram Mini App (`/app`): battery ring, sun/house/grid cards, battery chart for 24 h or 7 days, Telegram theme colours, and a demo mode with made-up data (`/app?demo=1`);
-- stage 4: the dashboard API answers only to the owner: Telegram's signed `initData` is checked (HMAC-SHA256 with the bot token, under 24 h old, `user.id` = `TELEGRAM_ALLOWED_CHAT_ID`).
+| Part | File | What it does |
+|---|---|---|
+| Collector | `worker/src/collector.ts`, `deye.ts` | `station/latest` + `device/latest` per run; token (valid ~60 days) and device list cached in D1; one row per reading |
+| Alerts | `worker/src/alerts.ts`, `notify.ts` | rules as pure functions; a state change is saved only after Telegram accepted the message |
+| Bot | `worker/src/bot.ts` | `/status`, `/today`, `/ping`, buttons; webhook secret, owner-only, redelivery-safe |
+| Dashboard | `worker/src/app-page.ts`, `dashboard.ts` | Mini App page and its API |
+| Access | `worker/src/webapp-auth.ts` | Telegram `initData` signature and owner id |
+| Health | `worker/src/index.ts` | `/health` is 200 only if the last collection is at most 15 minutes old |
 
-Coming next: `/health` with a freshness check, operations guide, screenshots.
+The Python version in `src/` was the first implementation (it ran on a Mac). It stays as the reference: the Worker's texts are checked against the same expectations.
 
-Setup, from `worker/` (Node.js 22.12+):
+## Features
+
+- **Telegram bot.** `/status` (sun, house load, battery % and power, approximate runtime, grid, data age), `/today` (the inverter's daily counters plus our own min/max), `/ping`. Buttons under every answer: Статус, Сегодня, Батарея, График, and «Открыть дашборд».
+- **Alerts:** battery below 30 %, grid lost and back (with the outage length), no new data for 20 minutes.
+- **Failure alerts:** Deye not answering (two runs in a row), Deye login rejected, more than 80 % of the monthly Deye quota used, D1 write errors. Each is sent once, then «снова работает» on recovery.
+- **Daily summary** at 21:00 Europe/Kyiv.
+- **Dashboard** (Telegram Mini App): battery ring (green above 60 %, amber 30-60 %, red below 30 %), charge/discharge power and runtime, sun/house/grid cards, battery chart for 24 h or 7 days. Telegram theme colours.
+- **Idempotent:** a repeated cron run or a redelivered Telegram update never produces a duplicate row or message.
+
+## Operations
+
+What each message means and what to do. The texts are the ones the bot sends.
+
+| Message | What happened | What to do |
+|---|---|---|
+| «Заряд батареи N%, ниже порога 30%» | Battery is low; a reminder comes every hour while it lasts | Turn off heavy loads (boiler, heater, oven). Check `/status`: "хватит примерно на …" is the time left down to the 20 % reserve at the current load. |
+| «Заряд батареи восстановился» | Back at 35 % or more | Nothing. |
+| «Сеть пропала (вход GRID…)» | The inverter's grid relay opened: power cut, or the grid breaker is off | Check whether it is a general outage. The house runs on battery and sun; watch the battery alert. |
+| «Сеть вернулась… Её не было около …» | Grid is back | Nothing; the outage length is in the message. |
+| «Нет новых данных уже N мин» | Deye Cloud has no fresh reading from the station | Check the house internet and the Wi-Fi logger on the inverter. If the message also says «Облако Deye тоже не отвечает», the problem is on Deye's side: wait. |
+| «Данные снова поступают» | Fresh data again | Nothing. |
+| «Сбой: облако Deye не отвечает» | Two cron runs in a row could not reach Deye (5xx, timeout) | Usually temporary. If it lasts hours, check [Deye's developer portal](https://developer.deyecloud.com) for announcements. |
+| «Сбой: Deye отклонил вход» | Deye refused the login (password changed, app secret revoked). Collection is **paused** so Deye does not lock the account | Fix the value in `.env`, then follow [If Deye rejects the login](#if-deye-rejects-the-login). |
+| «Использовано N% месячного лимита вызовов Deye» | More than 80 % of the 100,000 calls/month | See the "Deye calls" query below. Normal use is ~17,500/month; something is calling too often. |
+| «Сбой: не удалось записать данные в базу D1» | D1 refused a write (at most one message per hour) | Look at the [Cloudflare status page](https://www.cloudflarestatus.com) and the Worker logs (`npx wrangler tail solar-monitor`). |
+| «Вход в Deye снова работает», «Deye снова работает», «Запись в базу D1 снова работает» | Recovery | Nothing. |
+| UptimeRobot e-mail "solar-monitor is DOWN" | `/health` answered 503: no successful collection for 15 minutes, or the Worker is unreachable | Send `/ping` to the bot. Then `npx wrangler tail solar-monitor` to see the cron runs. |
+
+Useful commands, from `worker/`:
 
 ```bash
-npm install
-npx wrangler login
-npx wrangler d1 migrations apply solar-monitor --remote
-npx wrangler deploy
-npx wrangler secret put DEYE_APP_ID        # then DEYE_APP_SECRET, DEYE_EMAIL, DEYE_PASSWORD
-```
-
-Secrets are only set with `wrangler secret put`; nothing secret is in `wrangler.jsonc` or git. Until all four Deye secrets exist, cron runs are skipped without calling Deye.
-
-Check it:
-
-```bash
-npm test                                    # vitest in local workerd, fake fetch, local D1
-npx wrangler tail solar-monitor             # live logs: one JSON line per run
+npx wrangler tail solar-monitor                       # live logs, one JSON line per event
 npx wrangler d1 execute solar-monitor --remote --command "SELECT datetime(fetched_at,'unixepoch') AS t, battery_soc, consumption_power, grid_relay FROM readings ORDER BY id DESC LIMIT 5"
+npx wrangler d1 execute solar-monitor --remote --command "SELECT day, SUM(count) AS calls FROM api_calls GROUP BY day ORDER BY day DESC LIMIT 7"   # Deye calls
+npx wrangler d1 execute solar-monitor --remote --command "SELECT key, datetime(updated_at,'unixepoch') FROM kv"   # pause flag, alert states, last collection
 ```
-
-### Telegram bot on the Worker
-
-The webhook is `POST /telegram`. It answers only when the `X-Telegram-Bot-Api-Secret-Token` header matches `TELEGRAM_WEBHOOK_SECRET`, and only to `TELEGRAM_ALLOWED_CHAT_ID`. A redelivered update (same `update_id`) is answered once. Alerts are saved as "sent" only after Telegram accepted them, so a repeated cron run neither duplicates nor loses a message.
-
-Telegram allows either polling or a webhook, not both. Stop the Python bot first (Ctrl+C in its window), then from the project folder:
-
-```bash
-./worker/scripts/setup-telegram.sh https://<your-worker>.workers.dev   # secrets from .env, random webhook secret, setWebhook, commands
-./worker/scripts/setup-telegram.sh --off                               # back to the Python bot
-```
-
-Settings are plain vars in `worker/wrangler.jsonc`: `TIMEZONE` (Europe/Kyiv; Deye's own `regionTimezone` is an installer setting and is wrong here), `BATTERY_ALERT_PERCENT`, `BATTERY_RESERVE_PERCENT`, `STALE_DATA_MINUTES`, `DAILY_SUMMARY_HOUR`, `DEYE_MONTHLY_QUOTA`.
-
-### Dashboard (Telegram Mini App)
-
-Open it with the «Открыть дашборд» button under any bot answer. Opened in a normal browser it shows only a hint, because real data needs Telegram's signature. `https://<your-worker>.workers.dev/app?demo=1` shows the same screen with made-up data (used for the screenshots).
 
 ### If Deye rejects the login
 
-Deye locks an account after a few wrong passwords. So when the token request is refused, the Worker writes a `collect_paused` flag to D1 and every later cron run stops before calling Deye (log line `collect_paused`). To recover, from the project folder:
+Deye locks an account after a few wrong passwords. So when the token request is refused, the Worker writes a `collect_paused` flag to D1 and every later cron run stops before calling Deye. To recover, from the project folder:
 
 ```bash
 ./worker/scripts/push-deye-secrets.sh       # copies DEYE_* from .env into Worker secrets; prints key names only
 cd worker && npx wrangler d1 execute solar-monitor --remote --command "DELETE FROM kv WHERE key = 'collect_paused'"
 ```
 
-The next cron run (within 5 minutes) tries once more. If it is refused again, the flag comes back and nothing else happens.
+The next cron run (within 5 minutes) tries once. If it is refused again, the flag comes back and nothing else happens.
 
-## Setup (macOS)
+### Uptime monitoring with UptimeRobot
 
-Needs Python 3.11 or newer. Without Homebrew, [uv](https://docs.astral.sh/uv/) can install it in your user folder:
+`GET /health` answers 200 `{"ok": true, ...}` when the last successful collection is at most 15 minutes old, and 503 otherwise. It shows only that age, nothing about the house.
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-~/.local/bin/uv python install 3.12
-```
+1. Create a free account at [uptimerobot.com](https://uptimerobot.com).
+2. **Add New Monitor** → type **HTTP(s)**.
+3. URL: `https://<your-worker>.workers.dev/health`. Interval: 5 minutes.
+4. Alert contact: your e-mail (UptimeRobot can also notify Telegram).
+5. Save. Within a few minutes the monitor should be "Up". A 503 makes it "Down" and sends the alert.
 
-Then, in the project folder:
+Each check is one Worker request; 288 a day is far below the free 100,000.
 
-```bash
-"$(~/.local/bin/uv python find 3.12)" -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+## Setup from a clean checkout
 
-Fill in `.env` with your Deye Cloud developer app (App ID, App Secret) and your Deye Cloud e-mail and password. The password is sent only as its SHA-256 hash, as the API requires.
+You need: a Deye Cloud account and a developer app (App ID, App Secret) from [developer.deyecloud.com](https://developer.deyecloud.com), a Telegram bot token from @BotFather, a free Cloudflare account, Node.js 22.12+ and Python 3.11+ (the setup scripts use it to read `.env`).
 
-## Usage
+1. **Python and `.env`** (from the project folder):
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   cp .env.example .env
+   open -e .env          # fill in DEYE_*, then TELEGRAM_* as below
+   ```
+   `./scripts/set_token.sh` writes the bot token into `.env` with hidden input. Send `/start` to your bot, then `python -m solar_monitor.bot --whoami` prints your chat id for `TELEGRAM_ALLOWED_CHAT_ID`.
+2. **Worker** (from `worker/`):
+   ```bash
+   npm install
+   npx wrangler login
+   npx wrangler d1 create solar-monitor --location weur    # put the printed database_id into wrangler.jsonc
+   npx wrangler d1 migrations apply solar-monitor --remote
+   npx wrangler deploy                                      # prints your https://<name>.workers.dev URL
+   ```
+3. **Secrets** (from the project folder). Values go from `.env` through a pipe into `wrangler secret put`; nothing is printed:
+   ```bash
+   ./worker/scripts/push-deye-secrets.sh
+   ./worker/scripts/setup-telegram.sh https://<your-worker>.workers.dev
+   ```
+   The second script also creates the webhook secret, registers the webhook and the command menu.
+4. **Check:** send `/status` to the bot, press «Открыть дашборд», and open `https://<your-worker>.workers.dev/health` (200 after the first cron run).
 
-```bash
-python -m solar_monitor.collector --once    # one cycle, prints a summary
-python -m solar_monitor.collector           # loop every POLL_INTERVAL_MINUTES (Ctrl+C to stop)
-python -m solar_monitor.collector --stats   # API call counts and latest reading, no API calls
-```
+Settings are plain vars in `worker/wrangler.jsonc`: `TIMEZONE` (Europe/Kyiv; Deye's own `regionTimezone` is an installer setting and was wrong here), `BATTERY_ALERT_PERCENT`, `BATTERY_RESERVE_PERCENT`, `STALE_DATA_MINUTES`, `DAILY_SUMMARY_HOUR`, `DEYE_MONTHLY_QUOTA`.
 
-Example `--once` output:
+Telegram allows either polling or a webhook. To go back to the Python bot: `./worker/scripts/setup-telegram.sh --off`, then `./run.sh`.
 
-```
-station: battery 52%, PV 0 W, load 665 W, battery power 777 W, grid n/a (updated 2026-12-07 20:13)
-saved: 1 new station reading(s), 1 new device reading(s); API calls this cycle: 5
-```
+## Security and privacy
 
-## Telegram bot
-
-1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a username ending in `bot`. BotFather replies with a token like `123456789:AA...`.
-2. Run `./scripts/set_token.sh` and paste the token. Input is hidden; the script writes only the `TELEGRAM_BOT_TOKEN=` line of `.env` and prints nothing.
-3. Open your new bot in Telegram and send `/start` (type it; the Start button is only shown the first time).
-4. Run `python -m solar_monitor.bot --whoami`. It prints the chat ids that wrote to the bot; put yours into `.env` as `TELEGRAM_ALLOWED_CHAT_ID=...`.
-5. Run `./run.sh`. It starts the bot, which sends "Бот запущен", answers `/status`, `/today`, `/help`, collects data every `POLL_INTERVAL_MINUTES` and sends alerts. One command runs everything; there is no separate collector process. Ctrl+C stops it. The log goes to the terminal and to `data/logs/bot.log` (rotated at 1 MB, 3 files kept).
-
-Every update whose chat id is not `TELEGRAM_ALLOWED_CHAT_ID` is dropped before any command runs.
-
-`/status` shows PV, home load, battery SOC and direction, an **approximate** battery runtime, grid state, today's PV energy and how old the data is. The runtime is `(SOC − BATTERY_RESERVE_PERCENT) × capacity ÷ drain`. Drain is the measured battery discharge power while the battery is discharging (it is about 110 W above the house load here: inverter losses), otherwise load − PV. Capacity is the inverter's `BatteryRatedCapacity × BatteryVoltage` (about 10.4 kWh here) unless `BATTERY_CAPACITY_KWH` is set. The formula is printed next to the number.
-
-Alerts (state and cooldown stored in SQLite, so restarts do not resend them):
-
-| Alert | When | Repeats |
-|---|---|---|
-| Low battery | SOC below `BATTERY_ALERT_PERCENT`; clears at threshold + `BATTERY_RECOVER_MARGIN` | every `ALERT_REPEAT_MINUTES` |
-| Grid lost / restored | inverter `GridRelayStatus` changes to / from `Break` (restore message includes outage length) | once per change |
-| No new data | newest cloud timestamp older than `STALE_DATA_MINUTES` (the cloud lags 5 to 7 min) | every `ALERT_REPEAT_MINUTES` |
-
-The generator line appears only when the inverter reports voltage or frequency on its GEN input, or generator energy today. The inverter's `GenDailyRunTime` counter showed about 13 h on a day the generator did not run, so `/today` shows it separately, labelled as an inverter counter of unclear meaning.
+- Read-only against Deye: the client refuses any path that is not a monitoring endpoint (`/order/...` and `/strategy/...` control endpoints can never be called). This system powers a real house.
+- Secrets live only in Cloudflare Worker secrets and the git-ignored `.env`. The scripts never print them or pass them as command-line arguments. Logs contain no tokens.
+- Telegram webhook: the `X-Telegram-Bot-Api-Secret-Token` header is compared in constant time; only the owner's chat id is answered.
+- Dashboard API: real data only with Telegram's signed `initData` (HMAC-SHA256 with the bot token, under 24 hours old, user id = owner). Strict Content-Security-Policy on the page; values are inserted as text only.
+- No personal data in git: test fixtures are redacted real responses; raw dumps stay in the git-ignored `data/`. Raw JSON in D1 is cleared after 30 days.
+- Deye quota (~100,000 calls/month, 60/minute): 2 calls per run, ~17,500 a month; every call is counted in D1.
 
 ## Tests
 
 ```bash
-pytest
+cd worker && npm test          # 106 Vitest tests in local workerd, fake fetch, local D1
+cd worker && npm run typecheck
+pytest                         # 101 tests of the Python reference version
 ```
 
-Tests use redacted real API responses from `tests/fixtures/` and a fake HTTP session; they never touch the network.
+No test touches the network. Fixtures are redacted real API responses.
+
+## Python reference version
+
+The first version (`src/solar_monitor/`) polls Deye from a Mac, stores readings in SQLite (`data/solar.db`) and runs the bot with long polling (`python-telegram-bot` 22).
+
+```bash
+python -m solar_monitor.collector --once    # one cycle, prints a summary
+python -m solar_monitor.collector --stats   # API call counts and latest reading, no API calls
+./run.sh                                    # bot + collector; Ctrl+C stops it; log in data/logs/bot.log
+```
 
 ## Layout
 
 ```
-src/solar_monitor/deye_client.py   read-only API client: token cache, retries, call counter
-src/solar_monitor/storage.py       SQLite schema and queries
-src/solar_monitor/collector.py     CLI: --once, loop, --stats
-src/solar_monitor/status.py        /status and /today texts, battery runtime estimate
-src/solar_monitor/alerts.py        alert rules with cooldown
-src/solar_monitor/bot.py           Telegram bot (python-telegram-bot 22)
-run.sh                             start bot + collector, log to data/logs/bot.log
-scripts/set_token.sh               store the BotFather token in .env with hidden input
-tests/                             pytest suite, fixtures are redacted real responses
-docs/DEYE_API_NOTES.md             what the API really returns
-docs/DECISIONS.md                  decisions and why
-data/                              git-ignored: database and raw API dumps
+worker/src/          Cloudflare Worker (TypeScript): collector, alerts, bot, Mini App, auth
+worker/migrations/   D1 schema
+worker/test/         Vitest suite
+worker/scripts/      push-deye-secrets.sh, setup-telegram.sh
+src/solar_monitor/   Python reference version
+tests/               pytest suite; fixtures/ are redacted real API responses
+docs/DEYE_API_NOTES.md   what the Deye API really returns
+docs/DECISIONS.md        decisions and why, with dates
+docs/screenshots/        demo-mode screenshots
+data/                git-ignored: local database and raw API dumps
 ```
 
 ## Limitations
 
-- Readings are only as fresh as the cloud: the logger uploads every 3 to 5 minutes.
-- `--once` starts a new process, so it requests a new token each time (5 calls per run instead of 2). Use the loop mode for continuous collection.
-- `gridPower`, `purchasePower` and `chargePower` come back as `null` from `station/latest` on this system; the inverter's device points (`TotalGridPower`, `DailyEnergyPurchased`, ...) carry those values.
-- Grid state relies on `GridRelayStatus`. Only the value `Break` (no grid) has been seen so far; any other value is treated as "grid present". If a generator is wired to the GRID input, the bot cannot tell it from the utility grid.
-- The bot stops when the Mac sleeps; 24/7 hosting is Phase 4.
-- `/today` uses the inverter's daily counters, which reset at the inverter's midnight; the min/max from our own readings use the computer's local midnight.
-- Business (organisation) accounts may need a `companyId` when requesting a token. Not needed for this account and not implemented.
+- **CPU on the free plan.** A cron run (two Deye calls, a D1 batch, alert rules) measured 6 to 17 ms of CPU against the documented 10 ms limit. All runs completed so far. If Cloudflare starts stopping them, `/health` goes red; the fix would be to split collection and alerts into separate runs, or the $5 paid plan.
+- **Data is as fresh as Deye Cloud:** the logger uploads every 3 to 5 minutes, so alerts can be up to ~10 minutes late.
+- **Field names come from observation.** `GridRelayStatus` "Break" is the only no-grid value seen; any other value counts as grid present. If a generator feeds the GRID input, the bot cannot tell it from the utility grid. `chargePower` arrives as a negative number. The GEN input shows ~100-120 V at 0 Hz with the generator off, so a generator counts as running only with a frequency. `GenDailyRunTime` is shown but its meaning is unclear.
+- **One station, one inverter.** The code reads all stations but the bot and dashboard show the newest reading.
+- **The runtime estimate is approximate:** it assumes the current load continues and uses the inverter's rated capacity.
+- **Deye Developer Agreement.** Its text is shown only after signing in to the developer portal and was not reviewed for this README. Check it before publishing a fork.
+- Organisation (business) Deye accounts may need a `companyId` for the token. Not implemented.
