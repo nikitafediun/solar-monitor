@@ -103,7 +103,7 @@ export async function dayStats(db: D1Database, fromTs: number): Promise<DayStats
   const row = await db
     .prepare(
       "SELECT count(*) AS n, MIN(COALESCE(battery_soc, inv_soc)) AS socMin, MAX(COALESCE(battery_soc, inv_soc)) AS socMax, " +
-        "MAX(COALESCE(generation_power, inv_pv_power)) AS pvPeak FROM readings WHERE COALESCE(station_time, device_time, fetched_at) >= ?",
+        "MAX(COALESCE(generation_power, inv_pv_power)) AS pvPeak FROM readings WHERE fetched_at >= ?",
     )
     .bind(fromTs)
     .first<DayStats>();
@@ -124,9 +124,21 @@ export async function hourlySoc(db: D1Database, fromTs: number): Promise<{ hour:
   const { results } = await db
     .prepare(
       "SELECT COALESCE(station_time, device_time, fetched_at) / 3600 AS hour, AVG(COALESCE(battery_soc, inv_soc)) AS soc " +
-        "FROM readings WHERE COALESCE(station_time, device_time, fetched_at) >= ? GROUP BY hour ORDER BY hour",
+        "FROM readings WHERE fetched_at >= ? GROUP BY hour ORDER BY hour",
     )
     .bind(fromTs)
     .all<{ hour: number; soc: number | null }>();
+  return results;
+}
+
+/** Battery % of every reading since `fromTs` (24 h = at most ~290 rows). */
+export async function socSeries(db: D1Database, fromTs: number): Promise<{ t: number; soc: number }[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT COALESCE(station_time, device_time, fetched_at) AS t, COALESCE(battery_soc, inv_soc) AS soc FROM readings " +
+        "WHERE fetched_at >= ? AND COALESCE(battery_soc, inv_soc) IS NOT NULL ORDER BY t",
+    )
+    .bind(fromTs)
+    .all<{ t: number; soc: number }>();
   return results;
 }
