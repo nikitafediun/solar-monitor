@@ -84,13 +84,18 @@ export async function apiCallsSince(db: D1Database, day: string): Promise<Record
   return Object.fromEntries(results.map((r) => [r.endpoint, r.n]));
 }
 
-/** Newest reading by the cloud's own timestamps (parsed columns only, no raw JSON). */
+/** Columns the bot and alerts read: everything except the raw JSON (~5 KB a row, not needed). */
+export const READING_COLUMNS = [
+  "fetched_at", "station_time", "device_time", "generation_power", "consumption_power", "grid_power", "charge_power",
+  "discharge_power", "battery_power", "battery_soc", "inv_soc", "inv_battery_power", "battery_voltage", "battery_rated_ah",
+  "inv_load_power", "inv_pv_power", "inv_grid_power", "grid_relay", "gen_voltage", "gen_frequency", "pv_today_kwh",
+  "load_today_kwh", "grid_in_today_kwh", "grid_out_today_kwh", "battery_in_today_kwh", "battery_out_today_kwh",
+  "gen_today_kwh", "gen_runtime_today_h",
+] as const satisfies readonly (keyof Reading)[];
+
+/** Newest stored reading (rows are only ever appended, so the highest id is the newest). */
 export async function latestReading(db: D1Database): Promise<Reading | null> {
-  return db
-    .prepare(
-      "SELECT * FROM readings ORDER BY COALESCE(MAX(COALESCE(station_time, 0), COALESCE(device_time, 0)), fetched_at) DESC, id DESC LIMIT 1",
-    )
-    .first<Reading>();
+  return db.prepare(`SELECT ${READING_COLUMNS.join(", ")} FROM readings ORDER BY id DESC LIMIT 1`).first<Reading>();
 }
 
 /** Our own measurements since `fromTs` (local midnight), aggregated in SQL. */
