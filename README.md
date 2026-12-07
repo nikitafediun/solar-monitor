@@ -1,8 +1,8 @@
 # solar-monitor
 
-Read-only monitoring for a home Deye hybrid solar system (8 kW inverter, 10 kWh battery) through the official Deye Cloud OpenAPI. A collector stores readings in SQLite; a Telegram bot for status and alerts comes next.
+Read-only monitoring for a home Deye hybrid solar system (8 kW inverter, 10 kWh battery) through the official Deye Cloud OpenAPI. A collector stores readings in SQLite and a Telegram bot answers `/status` and `/today` and sends alerts.
 
-Status: Phase 1 (collector) done. See `CLAUDE.md` for the full plan.
+Status: Phase 2 (Telegram bot) done. See `CLAUDE.md` for the full plan.
 
 ## How it works
 
@@ -11,6 +11,12 @@ Deye inverter --(Wi-Fi logger, every ~5 min)--> Deye Cloud
                                                     |
                          HTTPS, read-only OpenAPI   v
                      solar_monitor.collector  -->  data/solar.db (SQLite)
+                              ^                           |
+                              | every 5 min               v
+                     solar_monitor.bot  <------  status.py / alerts.py
+                              |
+                              v
+                       Telegram (owner's chat only)
 ```
 
 Each collection cycle makes two API calls:
@@ -64,6 +70,28 @@ station: battery 52%, PV 0 W, load 665 W, battery power 777 W, grid n/a (updated
 saved: 1 new station reading(s), 1 new device reading(s); API calls this cycle: 5
 ```
 
+## Telegram bot
+
+1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a username ending in `bot`. BotFather replies with a token like `123456789:AA...`.
+2. Put it into `.env` as `TELEGRAM_BOT_TOKEN=...`.
+3. Open your new bot in Telegram and press **Start** (or send `/start`).
+4. Run `python -m solar_monitor.bot --whoami`. It prints the chat ids that wrote to the bot; put yours into `.env` as `TELEGRAM_ALLOWED_CHAT_ID=...`.
+5. Run `python -m solar_monitor.bot`. It sends "Бот запущен", answers `/status`, `/today`, `/help`, collects data every `POLL_INTERVAL_MINUTES` and sends alerts. Ctrl+C stops it.
+
+Every update whose chat id is not `TELEGRAM_ALLOWED_CHAT_ID` is dropped before any command runs.
+
+`/status` shows PV, home load, battery SOC and direction, an **approximate** battery runtime, grid state, today's PV energy and how old the data is. The runtime is `(SOC − BATTERY_RESERVE_PERCENT) × capacity ÷ (load − PV)`, where capacity is the inverter's `BatteryRatedCapacity × BatteryVoltage` (about 10.4 kWh here) unless `BATTERY_CAPACITY_KWH` is set. The formula is printed next to the number.
+
+Alerts (state and cooldown stored in SQLite, so restarts do not resend them):
+
+| Alert | When | Repeats |
+|---|---|---|
+| Low battery | SOC below `BATTERY_ALERT_PERCENT`; clears at threshold + `BATTERY_RECOVER_MARGIN` | every `ALERT_REPEAT_MINUTES` |
+| Grid lost / restored | inverter `GridRelayStatus` changes to / from `Break` (restore message includes outage length) | once per change |
+| No new data | newest cloud timestamp older than `STALE_DATA_MINUTES` (the cloud lags 5 to 7 min) | every `ALERT_REPEAT_MINUTES` |
+
+The generator line appears only when the inverter reports voltage or frequency on its GEN input.
+
 ## Tests
 
 ```bash
@@ -78,6 +106,9 @@ Tests use redacted real API responses from `tests/fixtures/` and a fake HTTP ses
 src/solar_monitor/deye_client.py   read-only API client: token cache, retries, call counter
 src/solar_monitor/storage.py       SQLite schema and queries
 src/solar_monitor/collector.py     CLI: --once, loop, --stats
+src/solar_monitor/status.py        /status and /today texts, battery runtime estimate
+src/solar_monitor/alerts.py        alert rules with cooldown
+src/solar_monitor/bot.py           Telegram bot (python-telegram-bot 22)
 tests/                             pytest suite, fixtures are redacted real responses
 docs/DEYE_API_NOTES.md             what the API really returns
 docs/DECISIONS.md                  decisions and why
@@ -89,4 +120,7 @@ data/                              git-ignored: database and raw API dumps
 - Readings are only as fresh as the cloud: the logger uploads every 3 to 5 minutes.
 - `--once` starts a new process, so it requests a new token each time (5 calls per run instead of 2). Use the loop mode for continuous collection.
 - `gridPower`, `purchasePower` and `chargePower` come back as `null` from `station/latest` on this system; the inverter's device points (`TotalGridPower`, `DailyEnergyPurchased`, ...) carry those values.
+- Grid state relies on `GridRelayStatus`. Only the value `Break` (no grid) has been seen so far; any other value is treated as "grid present". If a generator is wired to the GRID input, the bot cannot tell it from the utility grid.
+- The bot stops when the Mac sleeps; 24/7 hosting is Phase 4.
+- `/today` uses the inverter's daily counters, which reset at the inverter's midnight; the min/max from our own readings use the computer's local midnight.
 - Business (organisation) accounts may need a `companyId` when requesting a token. Not needed for this account and not implemented.

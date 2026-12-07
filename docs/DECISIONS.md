@@ -17,3 +17,13 @@ Checked against real responses (redacted copies in `tests/fixtures/`).
 ## 2026-12-07: No new dependencies for tests
 
 HTTP is faked with a small `FakeSession` in `tests/conftest.py` instead of adding `responses` or `requests-mock`.
+
+## 2026-12-07: Telegram bot (Phase 2)
+
+- `python-telegram-bot` 22.8 (async). The bot process also runs the collector every `POLL_INTERVAL_MINUTES`, so one process does everything; the standalone collector CLI still works.
+- The collector runs in a worker thread (`asyncio.to_thread`) because it uses blocking `requests` with backoff sleeps. SQLite is opened with `check_same_thread=False`; Python's sqlite3 here is built in serialized mode (`sqlite3.threadsafety == 3`).
+- No JobQueue (it needs the extra APScheduler dependency): a plain asyncio task started in `post_init` and cancelled in `post_stop`.
+- Owner-only: a `TypeHandler` in handler group -1 raises `ApplicationHandlerStop` for any other chat.
+- Grid state comes from the inverter's `GridRelayStatus`, because `station/latest` returns `gridPower: null` on this system. The owner did not confirm whether a generator is wired to GEN or GRID; texts say "Сеть (вход GRID)" to stay accurate either way.
+- Battery reserve for the runtime estimate: 20 % (owner's choice), configurable.
+- Bot texts are Russian (the owner reads them); code and docs stay English.
