@@ -76,7 +76,7 @@ class BotSettings:
             reserve_percent=_env_number(env, "BATTERY_RESERVE_PERCENT", 20.0),
             capacity_kwh=_env_number(env, "BATTERY_CAPACITY_KWH", None),
             alerts=AlertSettings(
-                battery_low_percent=_env_number(env, "BATTERY_ALERT_PERCENT", 20.0),
+                battery_low_percent=_env_number(env, "BATTERY_ALERT_PERCENT", 30.0),
                 battery_recover_margin=_env_number(env, "BATTERY_RECOVER_MARGIN", 5.0),
                 stale_minutes=_env_number(env, "STALE_DATA_MINUTES", 20.0),
                 repeat_minutes=_env_number(env, "ALERT_REPEAT_MINUTES", 60.0),

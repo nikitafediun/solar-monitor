@@ -45,7 +45,7 @@ def service(make_client, clock):
 def test_settings_defaults_and_repr_hides_token():
     settings = BotSettings.from_env(ENV)
     assert settings.allowed_chat_id == OWNER
-    assert settings.reserve_percent == 20 and settings.alerts.battery_low_percent == 20
+    assert settings.reserve_percent == 20 and settings.alerts.battery_low_percent == 30
     assert settings.alerts.stale_minutes == 20
     assert "TEST-TOKEN" not in repr(settings)
 

@@ -90,7 +90,7 @@ Alerts (state and cooldown stored in SQLite, so restarts do not resend them):
 | Grid lost / restored | inverter `GridRelayStatus` changes to / from `Break` (restore message includes outage length) | once per change |
 | No new data | newest cloud timestamp older than `STALE_DATA_MINUTES` (the cloud lags 5 to 7 min) | every `ALERT_REPEAT_MINUTES` |
 
-The generator line appears only when the inverter reports voltage or frequency on its GEN input.
+The generator line appears only when the inverter reports voltage or frequency on its GEN input, or generator energy today. The inverter's `GenDailyRunTime` counter showed about 13 h on a day the generator did not run, so `/today` shows it separately, labelled as an inverter counter of unclear meaning.
 
 ## Tests
 

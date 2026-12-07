@@ -129,9 +129,12 @@ class Snapshot:
 
     @property
     def generator_seen(self) -> bool:
-        """The data mentions a generator: it runs now or has run/produced today."""
-        return self.generator_running or bool(self.num("GenDailyRunTime")) or bool(
-            self.num("DailyProductionGenerator"))
+        """The generator runs now or produced energy today.
+
+        GenDailyRunTime is deliberately not used: it showed ~13 h on a day the
+        owner says the generator did not run, so its meaning is unclear.
+        """
+        return self.generator_running or bool(self.num("DailyProductionGenerator"))
 
 
 @dataclass
@@ -285,8 +288,10 @@ def format_today(snap: Snapshot, storage: Storage) -> str:
              f"Батарея: заряжено {fmt_kwh(n('DailyChargingEnergy'))}, "
              f"отдано {fmt_kwh(n('DailyDischargingEnergy'))}"]
     if snap.generator_seen:
-        lines.append(f"Генератор: {fmt_kwh(n('DailyProductionGenerator'))}, "
-                     f"наработка {_dec(n('GenDailyRunTime') or 0)} ч")
+        lines.append(f"Генератор: {fmt_kwh(n('DailyProductionGenerator'))}")
+    if n("GenDailyRunTime"):
+        lines.append(f"Счётчик инвертора GenDailyRunTime: {_dec(n('GenDailyRunTime'))} ч "
+                     f"(значение неясно, не обязательно работа генератора)")
     stats = storage.station_stats_since(start_of_day(snap.now))
     if stats["n"]:
         lines.append(f"По нашим замерам ({stats['n']} шт.): заряд батареи от {stats['soc_min']:.0f}% "

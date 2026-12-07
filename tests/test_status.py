@@ -38,7 +38,7 @@ def test_snapshot_reads_real_fields(storage):
     assert snap.battery_flow == ("discharge", 816.0)
     assert snap.age_seconds == 120
     assert snap.generator_running is False
-    assert snap.generator_seen is True  # GenDailyRunTime is 12.8 h in the fixture
+    assert snap.generator_seen is False  # GenDailyRunTime 12.8 h alone does not count as generator work
 
 
 def test_grid_on_for_any_other_relay_value(storage):
@@ -107,7 +107,8 @@ def test_today_text(storage):
     assert "Потребление дома: 4,8 кВт·ч" in text
     assert "Из сети: 0,0 кВт·ч, в сеть: 0,0 кВт·ч" in text
     assert "заряжено 0,4 кВт·ч, отдано 4,8 кВт·ч" in text
-    assert "Генератор: 0,0 кВт·ч, наработка 12,8 ч" in text
+    assert "Генератор" not in text
+    assert "Счётчик инвертора GenDailyRunTime: 12,8 ч (значение неясно, не обязательно работа генератора)" in text
     assert "заряд батареи от 52% до 52%" in text
 
 
@@ -115,3 +116,8 @@ def test_today_text(storage):
                                            (3 * 86400 + 7200, "3 д 2 ч")])
 def test_fmt_duration(seconds, text):
     assert fmt_duration(seconds) == text
+
+
+def test_today_shows_generator_when_it_produced_energy(storage):
+    snap = snapshot(storage, device=device_item(DailyProductionGenerator="3.20"))
+    assert "Генератор: 3,2 кВт·ч" in format_today(snap, storage)

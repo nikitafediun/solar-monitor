@@ -27,3 +27,8 @@ HTTP is faked with a small `FakeSession` in `tests/conftest.py` instead of addin
 - Grid state comes from the inverter's `GridRelayStatus`, because `station/latest` returns `gridPower: null` on this system. The owner did not confirm whether a generator is wired to GEN or GRID; texts say "Сеть (вход GRID)" to stay accurate either way.
 - Battery reserve for the runtime estimate: 20 % (owner's choice), configurable.
 - Bot texts are Russian (the owner reads them); code and docs stay English.
+
+## 2026-12-07: Generator data and alert threshold
+
+- The owner has a generator but does not know which input (GEN or GRID) it uses, and it did not run today. The inverter still reported `GenDailyRunTime` ≈ 13 h with `DailyProductionGenerator` = 0, so run time is not treated as generator work. `/today` shows it on its own line as "счётчик инвертора, значение неясно". A generator line appears only with GEN voltage/frequency or generator energy.
+- Low-battery alert at 30 %, battery reserve for the runtime estimate stays 20 %, so the alert comes before the inverter stops discharging.

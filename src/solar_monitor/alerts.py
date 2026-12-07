@@ -28,7 +28,7 @@ STALE_DATA = "stale_data"
 
 @dataclass(frozen=True)
 class AlertSettings:
-    battery_low_percent: float = 20.0
+    battery_low_percent: float = 30.0
     battery_recover_margin: float = 5.0
     stale_minutes: float = 20.0
     repeat_minutes: float = 60.0
