@@ -142,7 +142,7 @@ describe("notify (D1 + fake Telegram)", () => {
     const db = await setup({ batterySOC: 20 });
     const failing = new FakeFetch().add(sendPath, json({ ok: false, description: "Bad Gateway" }, 502));
     const r1 = await notify(db, new Telegram("TEST", { fetch: failing.fetch }), 42, collected, settings, T + 60, 5);
-    expect(r1).toEqual({ sent: [], failed: ["battery_low"] });
+    expect(r1).toEqual({ sent: [], failed: ["battery_low"], memberFailed: 0 });
     expect((await kvGet<AlertStates>(db, ALERTS_KEY))?.value["battery_low"]).toBeUndefined();
 
     const f = new FakeFetch().add(sendPath, ok());

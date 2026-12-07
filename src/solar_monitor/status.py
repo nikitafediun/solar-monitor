@@ -102,6 +102,11 @@ class Snapshot:
         return relay.strip().lower() not in GRID_RELAY_OPEN
 
     @property
+    def load_hidden_by_grid(self) -> bool:
+        """With the grid on, this house runs from the grid directly and the inverter reports 0 W load."""
+        return self.grid_on is True and not self.load_power
+
+    @property
     def battery_flow(self) -> tuple[str, float] | None:
         """("discharge" | "charge" | "idle", watts). Positive batteryPower was seen while discharging."""
         discharge = self.station_num("discharge_power")
@@ -149,6 +154,11 @@ class BatteryEstimate:
     drain_kw: float
     drain_source: str = "нагрузка минус солнце"
     pv_covers_load: bool = False
+    standby: bool = False  # draining, but less than STANDBY_DRAIN_W: no runtime figure
+
+
+# Below this the battery only feeds the inverter itself (15 W seen with the grid on).
+STANDBY_DRAIN_W = 50
 
 
 def battery_capacity_kwh(snap: Snapshot, override_kwh: float | None = None) -> tuple[float, str] | None:
@@ -184,6 +194,9 @@ def estimate_battery(snap: Snapshot, reserve_percent: float,
                           capacity_source=capacity[1], drain_kw=drain_kw, drain_source=source)
     if drain_kw <= 0:
         est.pv_covers_load = True
+        return est
+    if drain_kw * 1000 < STANDBY_DRAIN_W:
+        est.standby = True
         return est
     usable_kwh = max(0.0, soc - reserve_percent) / 100 * capacity[0]
     est.hours = usable_kwh / drain_kw
@@ -256,9 +269,15 @@ def battery_lines(snap: Snapshot, reserve_percent: float, capacity_override_kwh:
         lines.append("  Оценку времени не посчитать: не хватает данных")
     elif flow is not None and flow[0] == "charge":
         lines.append("  Батарея заряжается, время разряда не считается")
+    elif est.standby:
+        lines.append("  Батарея почти не расходуется, время разряда не считается")
     elif est.pv_covers_load:
-        lines.append("  Солнце сейчас покрывает нагрузку, батарея не тратится" if (snap.pv_power or 0) > 0
-                     else "  Нагрузки нет, батарея не тратится")
+        if (snap.pv_power or 0) > 0:
+            lines.append("  Солнце сейчас покрывает нагрузку, батарея не тратится")
+        elif snap.grid_on:
+            lines.append("  Дом питается от сети, батарея не тратится")
+        else:
+            lines.append("  Нагрузки нет, батарея не тратится")
     else:
         lines.append(f"  Хватит примерно на {fmt_duration(est.hours * 3600)}")
         lines.append(
@@ -275,7 +294,8 @@ def format_status(snap: Snapshot, *, reserve_percent: float, capacity_override_k
         return "Данных пока нет. Сборщик ещё не получил ни одного показания."
     lines = [
         f"Солнце: {fmt_w(snap.pv_power)}",
-        f"Потребление дома: {fmt_w(snap.load_power)}",
+        ("Потребление дома: не видно, пока есть сеть (инвертор видит дом только при отключении света)"
+         if snap.load_hidden_by_grid else f"Потребление дома: {fmt_w(snap.load_power)}"),
         *battery_lines(snap, reserve_percent, capacity_override_kwh),
         grid_line(snap),
     ]
@@ -299,7 +319,8 @@ def format_today(snap: Snapshot, storage: Storage) -> str:
     n = snap.num
     lines = ["Сегодня (счётчики инвертора):",
              f"Солнце: {fmt_kwh(n('PVDailyPowerGenerationActive'))}",
-             f"Потребление дома: {fmt_kwh(n('DailyConsumption'))}",
+             f"Потребление дома: {fmt_kwh(n('DailyConsumption'))} "
+             f"(инвертор считает его только во время отключений света)",
              f"Из сети: {fmt_kwh(n('DailyEnergyPurchased'))}, в сеть: {fmt_kwh(n('DailyGridFeedIn'))}",
              f"Батарея: заряжено {fmt_kwh(n('DailyChargingEnergy'))}, "
              f"отдано {fmt_kwh(n('DailyDischargingEnergy'))}"]

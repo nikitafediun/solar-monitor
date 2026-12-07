@@ -4,7 +4,7 @@
  * of reading D1 (for the README screenshots; no real data leaves the Worker).
  */
 import type { Settings } from "./settings";
-import { estimateBattery, fmtDuration, fmtW, Snapshot, zoned, type Reading } from "./status";
+import { estimateBattery, fmtDuration, fmtW, idleText, Snapshot, zoned, type Reading } from "./status";
 
 export interface SeriesPoint {
   t: number; // unix seconds
@@ -22,6 +22,7 @@ export interface Dashboard {
   alertPercent: number;
   pv: string;
   load: string;
+  loadNote: string; // "" or why the load is not shown
   grid: { on: boolean | null; text: string };
   dataTime: string; // "23:18" or "07.12 23:18"
   stale: boolean;
@@ -56,8 +57,9 @@ export function buildDashboard(
 
   let runtime = "оценку не посчитать";
   if (flow?.kind === "charge") runtime = "заряжается";
+  else if (est?.standby) runtime = "батарея почти не расходуется";
   else if (est?.hours !== null && est?.hours !== undefined) runtime = `хватит примерно на ${fmtDuration(est.hours * 3600)}`;
-  else if (est?.pvCoversLoad) runtime = (snap.pvPower ?? 0) > 0 ? "солнце покрывает нагрузку" : "нагрузки нет";
+  else if (est?.pvCoversLoad) runtime = idleText(snap).replace(", батарея не тратится", "").toLowerCase();
 
   const gridOn = snap.gridOn;
   const t = snap.dataTime;
@@ -78,7 +80,8 @@ export function buildDashboard(
     reserve: s.reservePercent,
     alertPercent: s.alerts.batteryLowPercent,
     pv: fmtW(snap.pvPower),
-    load: fmtW(snap.loadPower),
+    load: snap.loadHiddenByGrid ? "—" : fmtW(snap.loadPower),
+    loadNote: snap.loadHiddenByGrid ? "видно при отключении" : "",
     grid: {
       on: gridOn,
       text: gridOn === null ? "нет данных" : gridOn ? (snap.gridPower ? `есть, ${fmtW(snap.gridPower)}` : "есть") : "нет",

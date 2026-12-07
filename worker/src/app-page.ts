@@ -46,7 +46,7 @@ export const APP_HTML = `<!doctype html>
   </section>
   <section class="cards">
     <div class="card"><div class="label">Солнце</div><div id="pv" class="value">–</div></div>
-    <div class="card"><div class="label">Дом</div><div id="load" class="value">–</div></div>
+    <div class="card"><div class="label">Дом</div><div id="load" class="value">–</div><div id="loadNote" class="hint"></div></div>
     <div class="card" id="gridCard"><div class="label">Сеть</div><div id="grid" class="value">–</div></div>
   </section>
   <section>
@@ -141,7 +141,7 @@ export const APP_JS = `"use strict";
       return;
     }
     req.then(function (r) {
-      if (r.status === 401 || r.status === 403) throw new Error("Нет доступа: дашборд открывается только у владельца.");
+      if (r.status === 401 || r.status === 403) throw new Error("Нет доступа: попросите владельца пригласить вас в бота.");
       if (!r.ok) throw new Error("Сервер ответил " + r.status + ". Попробуйте позже.");
       return r.json();
     }).then(function (d) { data = d; render(); })
@@ -162,6 +162,7 @@ export const APP_JS = `"use strict";
     text("reserve", "резерв " + d.reserve + "%, тревога ниже " + d.alertPercent + "%");
     text("pv", d.pv);
     text("load", d.load);
+    text("loadNote", d.loadNote || "");
     text("grid", d.grid.text);
     $("gridCard").className = d.grid.on === false ? "card off" : "card";
     chart();

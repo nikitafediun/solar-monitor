@@ -173,3 +173,27 @@ describe("real values seen on 2026-12-07 evening", () => {
     expect(formatStatus(snap(idle), opts)).toContain("Нагрузки нет, батарея не тратится");
   });
 });
+
+describe("grid on: the inverter does not see the house (real values, 2026-12-07)", () => {
+  const gridOn = { GridRelayStatus: "Pull-in", TotalConsumptionPower: "0", UPSLoadPower: "0" };
+
+  it("does not claim the house uses 0 W", () => {
+    const r = reading({ chargePower: null, dischargePower: null, batteryPower: 0, generationPower: 0, consumptionPower: 0 }, gridOn);
+    const text = formatStatus(snap(r), opts);
+    expect(text).toContain("Потребление дома: не видно, пока есть сеть");
+    expect(text).not.toContain("Потребление дома: 0 Вт");
+    expect(text).toContain("Дом питается от сети, батарея не тратится");
+  });
+
+  it("a 15 W trickle from the battery is standby, not '22 days left'", () => {
+    const r = reading({ chargePower: null, dischargePower: 15, batteryPower: 15, generationPower: 0, consumptionPower: 0, batterySOC: 90 }, gridOn);
+    const text = formatStatus(snap(r), opts);
+    expect(text).toContain("Батарея почти не расходуется, время разряда не считается");
+    expect(text).not.toContain("Хватит");
+  });
+
+  it("during an outage the load is shown as usual", () => {
+    const r = reading({ consumptionPower: 704 }, { GridRelayStatus: "Break" });
+    expect(formatStatus(snap(r), opts)).toContain("Потребление дома: 704 Вт");
+  });
+});

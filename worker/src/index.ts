@@ -4,7 +4,8 @@
  * scheduled: collector (every 5 minutes), alerts and the daily summary to
  *   Telegram, daily cleanup of old raw JSON.
  * fetch: /health, POST /telegram (bot webhook), /app (Mini App dashboard)
- *   and /api/dashboard (owner only, checked with Telegram's initData signature).
+ *   and /api/dashboard (owner and approved members, checked with
+ *   Telegram's initData signature and the members table).
  * Logs are one JSON line per event and never contain secrets or tokens.
  */
 import "./env";
@@ -17,6 +18,7 @@ import { notify } from "./notify";
 import { loadSettings, telegramConfig } from "./settings";
 import { Telegram } from "./telegram";
 import { checkInitData } from "./webapp-auth";
+import { roleOf } from "./members";
 import { hourlySoc, kvGet, latestReading, purgeOldRaw, socSeries } from "./store";
 import { nowSeconds } from "./util";
 
@@ -76,7 +78,7 @@ export default {
         const minute = new Date(controller.scheduledTime).getUTCMinutes();
         const n = await notify(env.DB, new Telegram(tg.token), tg.chatId, out, settings, nowSeconds(), minute);
         if (n.sent.length || n.failed.length) {
-          console.log(JSON.stringify({ event: "notify", sent: n.sent, failed: n.failed }));
+          console.log(JSON.stringify({ event: "notify", sent: n.sent, failed: n.failed, member_failed: n.memberFailed }));
         }
       }
       if (out.kind === "failed") throw new Error("collect failed"); // mark the cron run as failed in the dashboard
@@ -106,7 +108,7 @@ async function telegramWebhook(request: Request, env: Env, url: URL): Promise<Re
     const result = await handleUpdate(update as Parameters<typeof handleUpdate>[0], {
       db: env.DB,
       tg: new Telegram(tg.token),
-      chatId: tg.chatId,
+      ownerId: tg.chatId,
       settings: loadSettings(e),
       now: nowSeconds(),
       dashboardUrl: `${url.origin}/app`,
@@ -134,7 +136,9 @@ const noStore = (body: unknown, status = 200) =>
 
 /**
  * GET ?demo=1: made-up data, no login. POST with "Authorization: tma <initData>":
- * real data, only for the owner opening the app from Telegram.
+ * real data, only for the owner or an approved member opening the app from
+ * Telegram. The role is checked on every request, so a removed member loses
+ * the dashboard on its next refresh (at most a minute).
  */
 async function dashboardApi(request: Request, env: Env, url: URL): Promise<Response> {
   const e = env as unknown as Record<string, unknown>;
@@ -149,10 +153,15 @@ async function dashboardApi(request: Request, env: Env, url: URL): Promise<Respo
   const tg = telegramConfig(e);
   const header = request.headers.get("authorization") ?? "";
   const initData = header.startsWith("tma ") ? header.slice(4) : "";
-  const auth = tg ? await checkInitData(initData, tg.token, tg.chatId, now) : { ok: false as const, reason: "not configured" };
+  const auth = tg ? await checkInitData(initData, tg.token, now) : { ok: false as const, reason: "not configured" };
   if (!auth.ok) {
     console.warn(JSON.stringify({ event: "dashboard_denied", reason: auth.reason }));
-    return noStore({ error: "forbidden" }, auth.reason === "not the owner" ? 403 : 401);
+    return noStore({ error: "unauthorized" }, 401);
+  }
+  const role = await roleOf(env.DB, auth.userId, tg!.chatId);
+  if (role !== "owner" && role !== "active") {
+    console.warn(JSON.stringify({ event: "dashboard_denied", reason: "no access" }));
+    return noStore({ error: "forbidden" }, 403);
   }
   const [reading, day, hours] = await Promise.all([
     latestReading(env.DB),

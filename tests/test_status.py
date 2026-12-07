@@ -140,3 +140,15 @@ def test_real_evening_values_grid_charging_and_induced_gen_voltage(storage):
     assert "Батарея заряжается, время разряда не считается" in text
     assert "Солнце сейчас покрывает" not in text
     assert "Генератор" not in text
+
+
+def test_grid_on_hides_zero_load_and_standby_drain(storage):
+    """With the grid on the inverter sees 0 W house load; 15 W from the battery is standby."""
+    station = {**load_fixture("station_latest.json"), "chargePower": None, "dischargePower": 15.0,
+               "batteryPower": 15.0, "generationPower": 0.0, "consumptionPower": 0.0, "batterySOC": 90.0}
+    device = device_item(GridRelayStatus="Pull-in", TotalConsumptionPower="0", UPSLoadPower="0")
+    text = format_status(snapshot(storage, station=station, device=device), reserve_percent=20)
+    assert "Потребление дома: не видно, пока есть сеть" in text
+    assert "Потребление дома: 0 Вт" not in text
+    assert "Батарея почти не расходуется" in text
+    assert "Хватит" not in text

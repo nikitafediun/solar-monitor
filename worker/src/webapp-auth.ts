@@ -7,8 +7,9 @@
  *   secret_key        = HMAC_SHA256(key = "WebAppData", message = bot_token)
  *   valid             = hex(HMAC_SHA256(key = secret_key, data_check_string)) == hash
  *
- * Then auth_date must be recent and user.id must be the owner. Only someone
- * who opened the app from the owner's Telegram account can produce this.
+ * Then auth_date must be recent. The result is the Telegram user id of the
+ * person who opened the app; the caller decides whether that person has
+ * access (owner or approved member, see members.ts).
  */
 export const INIT_DATA_MAX_AGE_SECONDS = 24 * 3600;
 
@@ -31,7 +32,6 @@ function hexToBytes(hex: string): Uint8Array | null {
 export async function checkInitData(
   initData: string,
   botToken: string,
-  ownerId: number,
   now: number,
   maxAge = INIT_DATA_MAX_AGE_SECONDS,
 ): Promise<AuthResult> {
@@ -59,6 +59,6 @@ export async function checkInitData(
   } catch {
     return { ok: false, reason: "bad user" };
   }
-  if (userId !== ownerId) return { ok: false, reason: "not the owner" };
+  if (typeof userId !== "number" || !Number.isSafeInteger(userId)) return { ok: false, reason: "bad user" };
   return { ok: true, userId };
 }

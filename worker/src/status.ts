@@ -108,6 +108,15 @@ export class Snapshot {
   }
 
   /**
+   * In this house the inverter sees the home load only during outages: with
+   * the grid on, the house runs from the grid directly and the inverter
+   * reports 0 W. Then "0 W" would be misleading, so the load counts as unknown.
+   */
+  get loadHiddenByGrid(): boolean {
+    return this.gridOn === true && !this.loadPower;
+  }
+
+  /**
    * Needs a frequency: 103-122 V at 0 Hz was seen on the GEN input with the
    * generator off (induced voltage), so voltage alone does not count.
    */
@@ -131,7 +140,11 @@ export interface BatteryEstimate {
   drainKw: number;
   drainSource: string;
   pvCoversLoad: boolean;
+  standby: boolean; // draining, but less than STANDBY_DRAIN_W: no runtime figure
 }
+
+/** Below this the battery only feeds the inverter itself (15 W seen with the grid on): "22 days left" is noise. */
+export const STANDBY_DRAIN_W = 50;
 
 export function batteryCapacityKwh(s: Snapshot, overrideKwh?: number | null): [number, string] | null {
   if (overrideKwh) return [overrideKwh, "BATTERY_CAPACITY_KWH"];
@@ -165,10 +178,14 @@ export function estimateBattery(s: Snapshot, reservePercent: number, overrideKwh
   }
   const est: BatteryEstimate = {
     hours: null, soc, reserve: reservePercent, capacityKwh: cap[0], capacitySource: cap[1],
-    drainKw, drainSource, pvCoversLoad: false,
+    drainKw, drainSource, pvCoversLoad: false, standby: false,
   };
   if (drainKw <= 0) {
     est.pvCoversLoad = true;
+    return est;
+  }
+  if (drainKw * 1000 < STANDBY_DRAIN_W) {
+    est.standby = true;
     return est;
   }
   est.hours = ((Math.max(0, soc - reservePercent) / 100) * cap[0]) / drainKw;
@@ -261,8 +278,10 @@ export function batteryLines(s: Snapshot, o: StatusOptions): string[] {
     lines.push("  Оценку времени не посчитать: не хватает данных");
   } else if (flow?.kind === "charge") {
     lines.push("  Батарея заряжается, время разряда не считается");
+  } else if (est.standby) {
+    lines.push("  Батарея почти не расходуется, время разряда не считается");
   } else if (est.pvCoversLoad || est.hours === null) {
-    lines.push((s.pvPower ?? 0) > 0 ? "  Солнце сейчас покрывает нагрузку, батарея не тратится" : "  Нагрузки нет, батарея не тратится");
+    lines.push(idleText(s, "  "));
   } else {
     lines.push(`  Хватит примерно на ${fmtDuration(est.hours * 3600)}`);
     lines.push(
@@ -273,9 +292,21 @@ export function batteryLines(s: Snapshot, o: StatusOptions): string[] {
   return lines;
 }
 
+/** Why the battery is not draining, for the bot and the dashboard. */
+export function idleText(s: Snapshot, indent = ""): string {
+  if ((s.pvPower ?? 0) > 0) return `${indent}Солнце сейчас покрывает нагрузку, батарея не тратится`;
+  if (s.gridOn) return `${indent}Дом питается от сети, батарея не тратится`;
+  return `${indent}Нагрузки нет, батарея не тратится`;
+}
+
+export function loadLine(s: Snapshot): string {
+  if (s.loadHiddenByGrid) return "Потребление дома: не видно, пока есть сеть (инвертор видит дом только при отключении света)";
+  return `Потребление дома: ${fmtW(s.loadPower)}`;
+}
+
 export function formatStatus(s: Snapshot, o: StatusOptions): string {
   if (!s.hasData) return "Данных пока нет. Сборщик ещё не получил ни одного показания.";
-  const lines = [`Солнце: ${fmtW(s.pvPower)}`, `Потребление дома: ${fmtW(s.loadPower)}`, ...batteryLines(s, o), gridLine(s)];
+  const lines = [`Солнце: ${fmtW(s.pvPower)}`, loadLine(s), ...batteryLines(s, o), gridLine(s)];
   if (s.generatorRunning) {
     lines.push(`Генератор: работает, ${dec(s.r?.gen_voltage ?? 0, 0)} В, ${dec(s.r?.gen_frequency ?? 0)} Гц`);
   }
@@ -302,7 +333,7 @@ export function formatToday(s: Snapshot, stats: DayStats | null): string {
   const lines = [
     "Сегодня (счётчики инвертора):",
     `Солнце: ${fmtKwh(r.pv_today_kwh)}`,
-    `Потребление дома: ${fmtKwh(r.load_today_kwh)}`,
+    `Потребление дома: ${fmtKwh(r.load_today_kwh)} (инвертор считает его только во время отключений света)`,
     `Из сети: ${fmtKwh(r.grid_in_today_kwh)}, в сеть: ${fmtKwh(r.grid_out_today_kwh)}`,
     `Батарея: заряжено ${fmtKwh(r.battery_in_today_kwh)}, отдано ${fmtKwh(r.battery_out_today_kwh)}`,
   ];

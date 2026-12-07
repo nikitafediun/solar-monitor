@@ -16,12 +16,12 @@ async function ctx() {
   await insertReadingStatement(db, buildReading(100001, fixtures.stationLatest, fixtures.deviceLatest.deviceDataList[0]!, T)).run();
   const f = new FakeFetch().add(SEND, json({ ok: true, result: {} })).add("/botTEST/answerCallbackQuery", json({ ok: true, result: true }));
   const c = {
-    db, tg: new Telegram("TEST", { fetch: f.fetch }), chatId: OWNER,
+    db, tg: new Telegram("TEST", { fetch: f.fetch }), ownerId: OWNER,
     settings: loadSettings({ TIMEZONE: "Europe/Kyiv" }), now: T + 120, dashboardUrl: "https://example.test/app",
   };
   return { c, f, sent: () => f.requests.filter((r) => r.path === SEND).map((r) => r.body) };
 }
-const msg = (text: string, id = 1, chat = OWNER) => ({ update_id: id, message: { chat: { id: chat }, text } });
+const msg = (text: string, id = 1, chat = OWNER, from = chat) => ({ update_id: id, message: { chat: { id: chat }, from: { id: from, first_name: "U" }, text } });
 
 describe("webhook security", () => {
   it("compares the secret correctly", async () => {
@@ -71,7 +71,7 @@ describe("commands and buttons", () => {
 
   it("buttons: battery and chart", async () => {
     const { c, f, sent } = await ctx();
-    const press = (data: string, id: number) => ({ update_id: id, callback_query: { id: `cb${id}`, data, message: { chat: { id: OWNER } } } });
+    const press = (data: string, id: number) => ({ update_id: id, callback_query: { id: `cb${id}`, data, from: { id: OWNER }, message: { chat: { id: OWNER } } } });
     await handleUpdate(press("battery", 1), c);
     await handleUpdate(press("chart", 2), c);
     expect(sent()[0]!.text).toContain("Порог алерта: 30%, резерв в оценке: 20%");

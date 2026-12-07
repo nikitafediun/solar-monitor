@@ -75,4 +75,17 @@ describe("/app and /api/dashboard", () => {
     expect(d).toMatchObject({ demo: false, soc: 52 });
     expect(d.day).toHaveLength(1);
   });
+
+  it("members: only while approved", async () => {
+    const db = await freshDb();
+    const now = Math.floor(Date.now() / 1000);
+    const post = async () =>
+      (await SELF.fetch("https://example.com/api/dashboard", { method: "POST", headers: { authorization: "tma " + (await sign(fields(7, now))) } })).status;
+    await db.prepare("INSERT INTO members (user_id, name, status, added_at) VALUES (7, 'Mom', 'pending', ?)").bind(now).run();
+    expect(await post()).toBe(403);
+    await db.prepare("UPDATE members SET status = 'active' WHERE user_id = 7").run();
+    expect(await post()).toBe(200);
+    await db.prepare("DELETE FROM members WHERE user_id = 7").run();
+    expect(await post()).toBe(403);
+  });
 });

@@ -42,6 +42,7 @@ The Python version in `src/` was the first implementation (it ran on a Mac). It 
 - **Failure alerts:** Deye not answering (two runs in a row), Deye login rejected, more than 80 % of the monthly Deye quota used, D1 write errors. Each is sent once, then «снова работает» on recovery.
 - **Daily summary** at 21:00 Europe/Kyiv.
 - **Dashboard** (Telegram Mini App): battery ring (green above 60 %, amber 30-60 %, red below 30 %), charge/discharge power and runtime, sun/house/grid cards, battery chart for 24 h or 7 days. Telegram theme colours.
+- **Shared access.** The owner sends `/invite` and gets a single-use link valid for 24 hours. Whoever opens it is shown to the owner with «Разрешить» / «Отклонить» buttons. `/members` lists everyone with access (name, @username, since when, which invite) with a «Удалить» button; `/invites` lists unused links with «Отозвать». Removal works on the member's next message or dashboard refresh. Members get `/status`, `/today`, the buttons, the dashboard, and the house alerts (battery, grid, stale data, daily summary); technical failure alerts go to the owner only. No activity is recorded: the list shows who has access, not when they last looked.
 - **Idempotent:** a repeated cron run or a redelivered Telegram update never produces a duplicate row or message.
 
 ## Operations
@@ -61,6 +62,7 @@ What each message means and what to do. The texts are the ones the bot sends.
 | «Использовано N% месячного лимита вызовов Deye» | More than 80 % of the 100,000 calls/month | See the "Deye calls" query below. Normal use is ~17,500/month; something is calling too often. |
 | «Сбой: не удалось записать данные в базу D1» | D1 refused a write (at most one message per hour) | Look at the [Cloudflare status page](https://www.cloudflarestatus.com) and the Worker logs (`npx wrangler tail solar-monitor`). |
 | «Вход в Deye снова работает», «Deye снова работает», «Запись в базу D1 снова работает» | Recovery | Nothing. |
+| «Запрос доступа: Имя (@username), id …» | Someone opened one of your invite links | «Разрешить» if you know this person, otherwise «Отклонить». Check the full list any time with `/members`. |
 | UptimeRobot e-mail "solar-monitor is DOWN" | `/health` answered 503: no successful collection for 15 minutes, or the Worker is unreachable | Send `/ping` to the bot. Then `npx wrangler tail solar-monitor` to see the cron runs. |
 
 Useful commands, from `worker/`:
@@ -132,17 +134,18 @@ Telegram allows either polling or a webhook. To go back to the Python bot: `./wo
 
 - Read-only against Deye: the client refuses any path that is not a monitoring endpoint (`/order/...` and `/strategy/...` control endpoints can never be called). This system powers a real house.
 - Secrets live only in Cloudflare Worker secrets and the git-ignored `.env`. The scripts never print them or pass them as command-line arguments. Logs contain no tokens.
-- Telegram webhook: the `X-Telegram-Bot-Api-Secret-Token` header is compared in constant time; only the owner's chat id is answered.
-- Dashboard API: real data only with Telegram's signed `initData` (HMAC-SHA256 with the bot token, under 24 hours old, user id = owner). Strict Content-Security-Policy on the page; values are inserted as text only.
+- Telegram webhook: the `X-Telegram-Bot-Api-Secret-Token` header is compared in constant time. Only private chats of the owner and approved members are answered; the role is looked up on every update. Strangers get silence, except for a valid invite link.
+- Invites: 16 random bytes per link, only the SHA-256 is stored in D1, single use (one atomic `UPDATE`), 24 hours, revocable. Every join needs the owner's approval. The owner is the `TELEGRAM_ALLOWED_CHAT_ID` secret and cannot be removed through the bot.
+- Dashboard API: real data only with Telegram's signed `initData` (HMAC-SHA256 with the bot token, under 24 hours old) of the owner or an approved member. Strict Content-Security-Policy on the page; values are inserted as text only.
 - No personal data in git: test fixtures are redacted real responses; raw dumps stay in the git-ignored `data/`. Raw JSON in D1 is cleared after 30 days.
 - Deye quota (~100,000 calls/month, 60/minute): 2 calls per run, ~17,500 a month; every call is counted in D1.
 
 ## Tests
 
 ```bash
-cd worker && npm test          # 106 Vitest tests in local workerd, fake fetch, local D1
+cd worker && npm test          # 117 Vitest tests in local workerd, fake fetch, local D1
 cd worker && npm run typecheck
-pytest                         # 101 tests of the Python reference version
+pytest                         # 102 tests of the Python reference version
 ```
 
 No test touches the network. Fixtures are redacted real API responses.
@@ -160,7 +163,7 @@ python -m solar_monitor.collector --stats   # API call counts and latest reading
 ## Layout
 
 ```
-worker/src/          Cloudflare Worker (TypeScript): collector, alerts, bot, Mini App, auth
+worker/src/          Cloudflare Worker (TypeScript): collector, alerts, bot, member access, Mini App, auth
 worker/migrations/   D1 schema
 worker/test/         Vitest suite
 worker/scripts/      push-deye-secrets.sh, setup-telegram.sh
@@ -178,6 +181,7 @@ data/                git-ignored: local database and raw API dumps
 - **Data is as fresh as Deye Cloud:** the logger uploads every 3 to 5 minutes, so alerts can be up to ~10 minutes late.
 - **Field names come from observation.** `GridRelayStatus` "Break" is the only no-grid value seen; any other value counts as grid present. If a generator feeds the GRID input, the bot cannot tell it from the utility grid. `chargePower` arrives as a negative number. The GEN input shows ~100-120 V at 0 Hz with the generator off, so a generator counts as running only with a frequency. `GenDailyRunTime` is shown but its meaning is unclear.
 - **One station, one inverter.** The code reads all stations but the bot and dashboard show the newest reading.
-- **The runtime estimate is approximate:** it assumes the current load continues and uses the inverter's rated capacity.
+- **House load is visible only during outages.** In this house the home runs from the grid directly while the grid is on (the inverter reports 0 W load and 0 W on its CT); the inverter carries the house only when the grid is gone. So with the grid on the bot says the load is not visible instead of "0 W", and "today's consumption" covers outage time only. Measuring the house all the time would need a CT on the house feed.
+- **The runtime estimate is approximate:** it is not shown when the battery gives less than 50 W (the inverter's own standby draw), and otherwise assumes the current load continues and uses the inverter's rated capacity.
 - **Deye Developer Agreement.** Its text is shown only after signing in to the developer portal and was not reviewed for this README. Check it before publishing a fork.
 - Organisation (business) Deye accounts may need a `companyId` for the token. Not implemented.

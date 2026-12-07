@@ -1,7 +1,11 @@
 /**
  * After each collector run: decide which alerts and summaries to send, send
- * them to the owner, and save each state change only after Telegram
- * accepted its message (see alerts.ts for why).
+ * them, and save each state change only after Telegram accepted the owner's
+ * copy (see alerts.ts for why).
+ *
+ * House alerts (battery low, grid off/on, stale data, the daily
+ * summary) also go to approved members, best effort. Technical ones
+ * (Deye login, Deye down, D1 errors, API quota) go to the owner only.
  */
 import { dataAlerts, failureAlerts, type AlertStates, type CollectStatus, type Outgoing } from "./alerts";
 import type { RunOutcome } from "./cron";
@@ -9,6 +13,9 @@ import type { Settings } from "./settings";
 import { Snapshot, formatStatus, formatToday, startOfLocalDay, zoned } from "./status";
 import { dayStats, kvGet, kvSet, latestReading, monthCalls } from "./store";
 import type { Telegram } from "./telegram";
+import { activeMemberIds } from "./members";
+
+export const SHARED_ALERT_KEYS = new Set(["stale_data", "battery_low", "grid_off", "daily_summary"]);
 
 export const ALERTS_KEY = "alerts";
 
@@ -40,6 +47,7 @@ export function summaryDue(states: AlertStates, now: number, s: Settings): strin
 export interface NotifyResult {
   sent: string[];
   failed: string[];
+  memberFailed: number;
 }
 
 export async function notify(
@@ -51,13 +59,14 @@ export async function notify(
   now: number,
   minuteOfHour: number,
 ): Promise<NotifyResult> {
-  const result: NotifyResult = { sent: [], failed: [] };
+  const result: NotifyResult = { sent: [], failed: [], memberFailed: 0 };
   const status = collectStatus(out);
 
   // Reads may fail too when D1 is down: carry on with what we have.
   let states: AlertStates = {};
   let snap = new Snapshot(null, now, s.timeZone);
   let quota: { used: number; limit: number; month: string } | null = null;
+  let members: number[] = [];
   try {
     states = (await kvGet<AlertStates>(db, ALERTS_KEY))?.value ?? {};
     snap = new Snapshot(await latestReading(db), now, s.timeZone);
@@ -65,6 +74,11 @@ export async function notify(
     quota = { used: await monthCalls(db, month), limit: s.monthlyQuota, month };
   } catch {
     // reported through the collector status (storage_failed) or the next run
+  }
+  try {
+    members = (await activeMemberIds(db)).filter((id) => id !== chatId);
+  } catch {
+    // no member list: the owner still gets everything
   }
 
   const fetchError = status.kind === "deye_failed" ? status.error : null;
@@ -97,6 +111,12 @@ export async function notify(
       } catch {
         result.failed.push(o.key);
         continue; // state not saved: the next run tries again
+      }
+      if (SHARED_ALERT_KEYS.has(o.key)) {
+        for (const id of members) {
+          // a member who blocked the bot must not stop the others or the state
+          await tg.sendMessage(id, o.text).catch(() => result.memberFailed++);
+        }
       }
     }
     states[o.key] = o.state;

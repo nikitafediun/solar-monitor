@@ -110,3 +110,14 @@ Stage 0 setup:
 - `scripts/check_publish.py` searches all tracked files and every commit for `.env` values (and the password's SHA-256), the personal fields of the real Deye responses in `data/`, bot tokens, `*.workers.dev` subdomains and e-mail addresses, printing only what kind was found. Run by Claude without `.env`: nothing found in 26 commits. The owner then ran the full check including `.env` (20 values, 27 commits): nothing found.
 - Commit author e-mail is a personal address; it becomes public with the history. Owner's decision whether to switch to the GitHub noreply address before the first push.
 - Deye Developer Agreement: its text is shown only after signing in to the developer portal, so it could not be reviewed automatically. The owner checks it before publishing.
+
+## 2026-12-08: Member access by invite link
+
+- Owner's request: other people join by a link; the owner sees who has access and can remove anyone. Owner's decision: no "last seen" or activity data at all, and only the owner sees the lists.
+- Defaults chosen (the owner can change them): every join needs the owner's «Разрешить»; a link works once and for 24 hours; members get the house alerts (battery, grid, stale data, 21:00 summary) and the technical ones (Deye login, Deye down, D1, quota) go to the owner only.
+- The link is a Telegram deep link `t.me/<bot>?start=<code>`; the code is 16 random bytes in base64url. D1 keeps only its SHA-256, so a database copy has no working links. Using it is one `UPDATE ... WHERE used_by IS NULL AND revoked = 0 AND expires_at > now RETURNING id`, so two people cannot both use one link.
+- The owner stays the `TELEGRAM_ALLOWED_CHAT_ID` secret, not a row in D1: nobody can remove or replace the owner through the bot.
+- Roles are looked up on every update and every dashboard request, so removal takes effect at once (the open dashboard stops at its next refresh, within a minute). Only private chats count (chat id = user id); groups and other bots are ignored.
+- `checkInitData` now only proves who opened the Mini App; the caller decides access from the members table.
+- House alerts are committed on the owner's delivery; copies to members are best effort, so a member who blocked the bot cannot cause repeats.
+- Live data texts: with the grid on, the inverter reports 0 W house load because the house runs from the grid directly. The bot now says the load is not visible instead of "0 W", and `/today` says its consumption covers outages only. A battery draw under 50 W (15 W seen) is standby: no "22 days left" estimate. Same change in the Python reference.
