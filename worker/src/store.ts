@@ -113,3 +113,15 @@ export async function monthCalls(db: D1Database, month: string): Promise<number>
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
+
+/** Average battery % per UTC hour since `fromTs` (hour = unix seconds / 3600). */
+export async function hourlySoc(db: D1Database, fromTs: number): Promise<{ hour: number; soc: number | null }[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT COALESCE(station_time, device_time, fetched_at) / 3600 AS hour, AVG(COALESCE(battery_soc, inv_soc)) AS soc " +
+        "FROM readings WHERE COALESCE(station_time, device_time, fetched_at) >= ? GROUP BY hour ORDER BY hour",
+    )
+    .bind(fromTs)
+    .all<{ hour: number; soc: number | null }>();
+  return results;
+}

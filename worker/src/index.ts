@@ -3,10 +3,11 @@
  *
  * scheduled: collector (every 5 minutes), alerts and the daily summary to
  *   Telegram, daily cleanup of old raw JSON.
- * fetch: /health for now; Telegram webhook and dashboard come in later stages.
+ * fetch: /health, POST /telegram (bot webhook), /app (dashboard, stage 3).
  * Logs are one JSON line per event and never contain secrets or tokens.
  */
 import "./env";
+import { handleUpdate, SECRET_HEADER, secretMatches } from "./bot";
 import { runCollector } from "./cron";
 import { notify } from "./notify";
 import { loadSettings, telegramConfig } from "./settings";
@@ -23,10 +24,19 @@ export function isCleanupRun(scheduledTimeMs: number): boolean {
 }
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
       return Response.json({ ok: true, service: "solar-monitor" });
+    }
+    if (url.pathname === "/telegram" && request.method === "POST") {
+      return telegramWebhook(request, env, url);
+    }
+    if (url.pathname === "/app") {
+      // placeholder until the Mini App (stage 3)
+      return new Response("<!doctype html><meta charset=utf-8><title>Дашборд</title><p>Дашборд появится на этапе 3.</p>", {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     }
     return new Response("Not found", { status: 404 });
   },
@@ -77,3 +87,33 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+async function telegramWebhook(request: Request, env: Env, url: URL): Promise<Response> {
+  const e = env as unknown as Record<string, unknown>;
+  const tg = telegramConfig(e);
+  const secret = env.TELEGRAM_WEBHOOK_SECRET ?? "";
+  if (!tg || !(await secretMatches(request.headers.get(SECRET_HEADER), secret))) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  let update: unknown;
+  try {
+    update = await request.json();
+  } catch {
+    return new Response("Bad request", { status: 400 });
+  }
+  try {
+    const result = await handleUpdate(update as Parameters<typeof handleUpdate>[0], {
+      db: env.DB,
+      tg: new Telegram(tg.token),
+      chatId: tg.chatId,
+      settings: loadSettings(e),
+      now: nowSeconds(),
+      dashboardUrl: `${url.origin}/app`,
+    });
+    console.log(JSON.stringify({ event: "telegram_update", result }));
+  } catch (err) {
+    // answer 200 anyway: a retry storm from Telegram would not help
+    console.error(JSON.stringify({ event: "telegram_update_failed", error: err instanceof Error ? err.message : "unknown" }));
+  }
+  return new Response("ok");
+}

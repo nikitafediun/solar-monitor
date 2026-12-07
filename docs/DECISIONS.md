@@ -79,3 +79,15 @@ Stage 0 setup:
 - Permanent fix: a refused token request raises `DeyeAuthError` (API error code, or 4xx other than 429). The cron run then stores `collect_paused` and later runs stop before calling Deye. Network errors and 5xx do not pause: those are retried by the next run.
 - The Python version logged in with the values in `.env`, so the Worker secrets are now copied from `.env` by `worker/scripts/push-deye-secrets.sh` through a pipe, instead of being typed again. The owner removes the flag by hand after that (README). In stage 2 the pause also sends a Telegram message.
 - CPU time of the failed runs was 3 to 6 ms (limit 10 ms). The CPU time of a normal run is measured after the secrets are fixed.
+- After the secrets were copied from `.env` the login worked. Normal runs make 2 Deye calls (station/latest, device/latest); the first run also fetched the token and the station and device lists (5 calls).
+
+## 2026-12-07: Stage 2, Telegram bot on a webhook
+
+- Time zone for "today" and the 21:00 summary is the `TIMEZONE` var, Europe/Kyiv (owner's decision). Deye's `regionTimezone` says Asia/Beirut: an installer setting, not used.
+- Alert rules are pure functions that return messages together with their state change. The state is saved only after Telegram accepted the message: a repeated or half-failed cron run cannot duplicate an alert, and a failed send is retried by the next run.
+- Data alerts keep the Python rules (reminder every 60 minutes while battery is low or data is stale). Failure alerts are sent once with a recovery message. "Deye not answering" needs two failed runs in a row, because one flaky run is retried 5 minutes later anyway.
+- D1 errors: the alert state itself lives in D1, so when D1 cannot be written the message is limited to the run at minute 0 (at most once an hour).
+- Webhook security: secret header compared in constant time (both sides hashed with SHA-256, then `crypto.subtle.timingSafeEqual`), owner's chat id checked, other chats get an empty 200 so Telegram does not retry them. `update_id` is stored after the answer went out, so a redelivery is answered once.
+- The webhook always answers 200 after a valid secret, even if the reply failed: a retry storm from Telegram would not help, the error is logged.
+- `setup-telegram.sh` copies the token and chat id from `.env` into Worker secrets through a pipe, creates the webhook secret with `openssl rand -hex 32`, and calls the Bot API from Python so the token is never in a shell variable or argv; network errors are caught so the token-bearing URL is never printed.
+- "График" in the chat is a text sparkline of battery % per hour for 24 h; the real chart is the Mini App (stage 3). "Открыть дашборд" opens a placeholder page until then.

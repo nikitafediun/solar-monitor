@@ -9,7 +9,15 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+        // fake Telegram secrets for the webhook tests (never real values)
+        miniflare: {
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            TELEGRAM_BOT_TOKEN: "TEST",
+            TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
+            TELEGRAM_ALLOWED_CHAT_ID: "42",
+          },
+        },
       }),
     ],
   };

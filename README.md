@@ -48,7 +48,11 @@ Deye inverter --(Wi-Fi logger)--> Deye Cloud
                                                                      readings, kv, api_calls
 ```
 
-Done so far (stage 1): the cron collector. Coming next: shared status/alert logic, Telegram webhook, dashboard.
+Done so far:
+- stage 1: the cron collector (2 Deye calls per run, token and device list cached in D1);
+- stage 2: the Telegram bot on a webhook (`/status`, `/today`, `/ping`, buttons Статус / Сегодня / Батарея / График / «Открыть дашборд»), alerts (battery below 30 %, grid lost and back, no data for 20 minutes), failure alerts (Deye not answering, login rejected, 80 % of the monthly quota, D1 write errors) and a daily summary at 21:00 Europe/Kyiv.
+
+Coming next: the dashboard as a Telegram Mini App.
 
 Setup, from `worker/` (Node.js 22.12+):
 
@@ -69,6 +73,19 @@ npm test                                    # vitest in local workerd, fake fetc
 npx wrangler tail solar-monitor             # live logs: one JSON line per run
 npx wrangler d1 execute solar-monitor --remote --command "SELECT datetime(fetched_at,'unixepoch') AS t, battery_soc, consumption_power, grid_relay FROM readings ORDER BY id DESC LIMIT 5"
 ```
+
+### Telegram bot on the Worker
+
+The webhook is `POST /telegram`. It answers only when the `X-Telegram-Bot-Api-Secret-Token` header matches `TELEGRAM_WEBHOOK_SECRET`, and only to `TELEGRAM_ALLOWED_CHAT_ID`. A redelivered update (same `update_id`) is answered once. Alerts are saved as "sent" only after Telegram accepted them, so a repeated cron run neither duplicates nor loses a message.
+
+Telegram allows either polling or a webhook, not both. Stop the Python bot first (Ctrl+C in its window), then from the project folder:
+
+```bash
+./worker/scripts/setup-telegram.sh https://<your-worker>.workers.dev   # secrets from .env, random webhook secret, setWebhook, commands
+./worker/scripts/setup-telegram.sh --off                               # back to the Python bot
+```
+
+Settings are plain vars in `worker/wrangler.jsonc`: `TIMEZONE` (Europe/Kyiv; Deye's own `regionTimezone` is an installer setting and is wrong here), `BATTERY_ALERT_PERCENT`, `BATTERY_RESERVE_PERCENT`, `STALE_DATA_MINUTES`, `DAILY_SUMMARY_HOUR`, `DEYE_MONTHLY_QUOTA`.
 
 ### If Deye rejects the login
 
