@@ -1,0 +1,49 @@
+{
+  "code": "1000000",
+  "msg": "success",
+  "success": true,
+  "requestId": "redacted00000002",
+  "total": 4,
+  "deviceListItems": [
+    {
+      "deviceSn": "SN-COLLECTOR-01",
+      "deviceId": 200001,
+      "parentId": 200001,
+      "deviceType": "COLLECTOR",
+      "connectStatus": 1,
+      "collectionTime": 1796666588,
+      "productId": "REDACTED",
+      "stationId": 100001
+    },
+    {
+      "deviceSn": "SN-INVERTER-02",
+      "deviceId": 200002,
+      "parentId": 200001,
+      "deviceType": "INVERTER",
+      "connectStatus": 1,
+      "collectionTime": 1796666897,
+      "productId": "REDACTED",
+      "stationId": 100001
+    },
+    {
+      "deviceSn": "SN-BATTERY-03",
+      "deviceId": 200003,
+      "parentId": 200002,
+      "deviceType": "BATTERY",
+      "connectStatus": 1,
+      "collectionTime": 1796666898,
+      "productId": "REDACTED",
+      "stationId": 100001
+    },
+    {
+      "deviceSn": "SN-BATTERY-04",
+      "deviceId": 200004,
+      "parentId": 200003,
+      "deviceType": "BATTERY",
+      "connectStatus": 1,
+      "collectionTime": 1796666588,
+      "productId": "REDACTED",
+      "stationId": 100001
+    }
+  ]
+}

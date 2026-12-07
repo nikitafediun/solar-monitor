@@ -1,0 +1,17 @@
+{
+  "code": "1000000",
+  "msg": "success",
+  "success": true,
+  "requestId": "redacted00000001",
+  "generationPower": 0.0,
+  "consumptionPower": 704.0,
+  "gridPower": null,
+  "purchasePower": null,
+  "wirePower": 0.0,
+  "chargePower": null,
+  "dischargePower": 816.0,
+  "batteryPower": 816.0,
+  "batterySOC": 52.0,
+  "irradiateIntensity": null,
+  "lastUpdateTime": 1796666898.0
+}

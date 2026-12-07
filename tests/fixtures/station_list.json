@@ -1,0 +1,30 @@
+{
+  "code": "1000000",
+  "msg": "success",
+  "success": true,
+  "requestId": "redacted00000000",
+  "total": 1,
+  "stationList": [
+    {
+      "id": 100001,
+      "name": "Example Home",
+      "locationLat": 0.0,
+      "locationLng": 0.0,
+      "locationAddress": "REDACTED",
+      "regionNationId": 0,
+      "countryCode": null,
+      "regionTimezone": "UTC",
+      "gridInterconnectionType": "BATTERY_BACKUP",
+      "installedCapacity": 8.0,
+      "startOperatingTime": 1762177683.0,
+      "createdDate": 1762177729.0,
+      "batterySOC": 53.0,
+      "connectionStatus": "NORMAL",
+      "generationPower": 0.0,
+      "lastUpdateTime": 1796666588.0,
+      "contactPhone": "",
+      "ownerName": null,
+      "copilotState": 1
+    }
+  ]
+}

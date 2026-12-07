@@ -1,0 +1,356 @@
+{
+  "code": "1000000",
+  "msg": "success",
+  "success": true,
+  "requestId": "redacted00000003",
+  "deviceDataList": [
+    {
+      "deviceSn": "SN-INVERTER-02",
+      "deviceType": "INVERTER",
+      "deviceState": 1,
+      "collectionTime": 1796666897,
+      "dataList": [
+        {
+          "key": "RatedPower",
+          "value": "8000.00",
+          "unit": "W"
+        },
+        {
+          "key": "ProtocolVersion",
+          "value": "V0.2.0.1",
+          "unit": null
+        },
+        {
+          "key": "MAIN",
+          "value": "5387-1515",
+          "unit": null
+        },
+        {
+          "key": "HMI",
+          "value": "0000-C375",
+          "unit": null
+        },
+        {
+          "key": "LithiumBatteryVersionNumber",
+          "value": "V5.0.0.1",
+          "unit": null
+        },
+        {
+          "key": "DCVoltagePV1",
+          "value": "37.90",
+          "unit": "V"
+        },
+        {
+          "key": "DCVoltagePV2",
+          "value": "31.40",
+          "unit": "V"
+        },
+        {
+          "key": "DCVoltagePV3",
+          "value": "0.00",
+          "unit": "V"
+        },
+        {
+          "key": "PVDailyPowerGenerationActive",
+          "value": "0.40",
+          "unit": "kWh"
+        },
+        {
+          "key": "PVCumulativePowerGenerationActive",
+          "value": "109.80",
+          "unit": "kWh"
+        },
+        {
+          "key": "InverterTotalReactivePower",
+          "value": "0",
+          "unit": "Var"
+        },
+        {
+          "key": "DCCurrentPV1",
+          "value": "0.00",
+          "unit": "A"
+        },
+        {
+          "key": "DCCurrentPV2",
+          "value": "0.00",
+          "unit": "A"
+        },
+        {
+          "key": "DCCurrentPV3",
+          "value": "0.00",
+          "unit": "A"
+        },
+        {
+          "key": "DCPowerPV1",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "DCPowerPV2",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "DCPowerPV3",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "TotalDCInputPower",
+          "value": "0.00",
+          "unit": "W"
+        },
+        {
+          "key": "ACVoltageRUA",
+          "value": "230.00",
+          "unit": "V"
+        },
+        {
+          "key": "ACCurrentRUA",
+          "value": "3.40",
+          "unit": "A"
+        },
+        {
+          "key": "ACOutputFrequencyR",
+          "value": "50.00",
+          "unit": "Hz"
+        },
+        {
+          "key": "PowerFactor",
+          "value": "1.00",
+          "unit": null
+        },
+        {
+          "key": "TotalActiveProduction",
+          "value": "109.80",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyActiveProduction",
+          "value": "0.40",
+          "unit": "kWh"
+        },
+        {
+          "key": "InverterOutputPowerL1L2",
+          "value": "704",
+          "unit": "W"
+        },
+        {
+          "key": "GridTiePower",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "GridVoltageL1L2",
+          "value": "7.30",
+          "unit": "V"
+        },
+        {
+          "key": "GridCurrentL1L2",
+          "value": "0.00",
+          "unit": "A"
+        },
+        {
+          "key": "ExternalCTPowerL1L2",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "GridFrequency",
+          "value": "0.00",
+          "unit": "Hz"
+        },
+        {
+          "key": "TotalGridPower",
+          "value": "0",
+          "unit": "W"
+        },
+        {
+          "key": "CumulativeGridFeedIn",
+          "value": "0.00",
+          "unit": "kWh"
+        },
+        {
+          "key": "CumulativeEnergyPurchased",
+          "value": "446.60",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyGridFeedIn",
+          "value": "0.00",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyEnergyPurchased",
+          "value": "0.00",
+          "unit": "kWh"
+        },
+        {
+          "key": "GridTotalReactivePower",
+          "value": "1850",
+          "unit": "Var"
+        },
+        {
+          "key": "LoadVoltageL1L2",
+          "value": "232.30",
+          "unit": "V"
+        },
+        {
+          "key": "TotalConsumptionPower",
+          "value": "704",
+          "unit": "W"
+        },
+        {
+          "key": "CumulativeConsumption",
+          "value": "741.50",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyConsumption",
+          "value": "4.80",
+          "unit": "kWh"
+        },
+        {
+          "key": "BatteryVoltage",
+          "value": "51.77",
+          "unit": "V"
+        },
+        {
+          "key": "BatteryCurrent",
+          "value": "15.77",
+          "unit": "A"
+        },
+        {
+          "key": "BatteryPower",
+          "value": "816",
+          "unit": "W"
+        },
+        {
+          "key": "SOC",
+          "value": "52",
+          "unit": "%"
+        },
+        {
+          "key": "TotalChargeEnergy",
+          "value": "1273.50",
+          "unit": "kWh"
+        },
+        {
+          "key": "TotalDischargeEnergy",
+          "value": "853.70",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyChargingEnergy",
+          "value": "0.40",
+          "unit": "kWh"
+        },
+        {
+          "key": "DailyDischargingEnergy",
+          "value": "4.80",
+          "unit": "kWh"
+        },
+        {
+          "key": "BatteryRatedCapacity",
+          "value": "200",
+          "unit": "Ah"
+        },
+        {
+          "key": "BMSVoltage",
+          "value": "51.70",
+          "unit": "V"
+        },
+        {
+          "key": "BMSCurrent",
+          "value": "15",
+          "unit": "A"
+        },
+        {
+          "key": "BMSTemperature",
+          "value": "7.00",
+          "unit": "℃"
+        },
+        {
+          "key": "ChargeCurrentLimit",
+          "value": "56",
+          "unit": "A"
+        },
+        {
+          "key": "DischargeCurrentLimit",
+          "value": "220",
+          "unit": "A"
+        },
+        {
+          "key": "BMSSOC",
+          "value": "52",
+          "unit": "%"
+        },
+        {
+          "key": "BMSChargeVoltage",
+          "value": "58.40",
+          "unit": "V"
+        },
+        {
+          "key": "BMSDischargeVoltage",
+          "value": "0.00",
+          "unit": "V"
+        },
+        {
+          "key": "Temperature- Battery",
+          "value": "8.00",
+          "unit": "℃"
+        },
+        {
+          "key": "DC Temperature",
+          "value": "28.70",
+          "unit": "℃"
+        },
+        {
+          "key": "AC Temperature",
+          "value": "22.00",
+          "unit": "℃"
+        },
+        {
+          "key": "GridRelayStatus",
+          "value": "Break",
+          "unit": null
+        },
+        {
+          "key": "GenDailyRunTime",
+          "value": "12.80",
+          "unit": "h"
+        },
+        {
+          "key": "GeneratorFrequency",
+          "value": "0.00",
+          "unit": "Hz"
+        },
+        {
+          "key": "GenVoltage",
+          "value": "9.60",
+          "unit": "V"
+        },
+        {
+          "key": "DailyProductionGenerator",
+          "value": "0.00",
+          "unit": "kWh"
+        },
+        {
+          "key": "TotalProductionGenerator",
+          "value": "0.00",
+          "unit": "kWh"
+        },
+        {
+          "key": "UPSLoadPower",
+          "value": "704",
+          "unit": "W"
+        },
+        {
+          "key": "MIPower",
+          "value": "0",
+          "unit": "W"
+        }
+      ]
+    }
+  ]
+}
