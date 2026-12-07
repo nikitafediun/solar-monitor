@@ -91,3 +91,13 @@ Stage 0 setup:
 - The webhook always answers 200 after a valid secret, even if the reply failed: a retry storm from Telegram would not help, the error is logged.
 - `setup-telegram.sh` copies the token and chat id from `.env` into Worker secrets through a pipe, creates the webhook secret with `openssl rand -hex 32`, and calls the Bot API from Python so the token is never in a shell variable or argv; network errors are caught so the token-bearing URL is never printed.
 - "График" in the chat is a text sparkline of battery % per hour for 24 h; the real chart is the Mini App (stage 3). "Открыть дашборд" opens a placeholder page until then.
+- Live data corrected three texts on the first day: the station reports `chargePower` as a negative number; the GEN input shows 103-122 V at 0 Hz with the generator off (induced voltage), so the generator now needs a frequency; "sun covers the load" was shown at night while the grid charged the battery. Fixed in the Worker and the Python reference.
+- CPU per cron run measured 6 to 17 ms against the Free limit of 10 ms (the runs were not stopped). The bot no longer reads the raw JSON for the latest reading, and the time zone formatter is built once per isolate.
+
+## 2026-12-07: Stages 3 and 4, Mini App dashboard and its access check
+
+- The dashboard is a page served by the same Worker (`/app`, `/app.css`, `/app.js`): no framework and no build step, SVG drawn by hand (ring and chart). Values are inserted with `textContent` only. CSP allows scripts only from the Worker and `telegram.org` (the official `telegram-web-app.js`).
+- Numbers come from the same functions as `/status` (`buildDashboard` uses `Snapshot` and `estimateBattery`); a test checks that the dashboard and `/status` show the same values for the same reading.
+- Access (stage 4) was built together with the page, so the data API was never public: `POST /api/dashboard` needs `Authorization: tma <initData>`. The signature is checked as documented by Telegram (data-check-string of all fields except `hash`, secret = HMAC-SHA256("WebAppData", bot token), constant-time compare), `auth_date` must be under 24 h old and `user.id` must be the owner. No password.
+- Demo mode (`GET /api/dashboard?demo=1`) never reads D1: it builds a made-up reading and curves, so screenshots for the README contain no real data.
+- Migration `0002` adds an index on `readings.fetched_at`; the 24 h, 7 day and "today" queries filter on that column instead of scanning the table. Cost: one more row write per reading.

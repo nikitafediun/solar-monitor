@@ -51,8 +51,10 @@ Deye inverter --(Wi-Fi logger)--> Deye Cloud
 Done so far:
 - stage 1: the cron collector (2 Deye calls per run, token and device list cached in D1);
 - stage 2: the Telegram bot on a webhook (`/status`, `/today`, `/ping`, buttons Статус / Сегодня / Батарея / График / «Открыть дашборд»), alerts (battery below 30 %, grid lost and back, no data for 20 minutes), failure alerts (Deye not answering, login rejected, 80 % of the monthly quota, D1 write errors) and a daily summary at 21:00 Europe/Kyiv.
+- stage 3: the dashboard as a Telegram Mini App (`/app`): battery ring, sun/house/grid cards, battery chart for 24 h or 7 days, Telegram theme colours, and a demo mode with made-up data (`/app?demo=1`);
+- stage 4: the dashboard API answers only to the owner: Telegram's signed `initData` is checked (HMAC-SHA256 with the bot token, under 24 h old, `user.id` = `TELEGRAM_ALLOWED_CHAT_ID`).
 
-Coming next: the dashboard as a Telegram Mini App.
+Coming next: `/health` with a freshness check, operations guide, screenshots.
 
 Setup, from `worker/` (Node.js 22.12+):
 
@@ -86,6 +88,10 @@ Telegram allows either polling or a webhook, not both. Stop the Python bot first
 ```
 
 Settings are plain vars in `worker/wrangler.jsonc`: `TIMEZONE` (Europe/Kyiv; Deye's own `regionTimezone` is an installer setting and is wrong here), `BATTERY_ALERT_PERCENT`, `BATTERY_RESERVE_PERCENT`, `STALE_DATA_MINUTES`, `DAILY_SUMMARY_HOUR`, `DEYE_MONTHLY_QUOTA`.
+
+### Dashboard (Telegram Mini App)
+
+Open it with the «Открыть дашборд» button under any bot answer. Opened in a normal browser it shows only a hint, because real data needs Telegram's signature. `https://<your-worker>.workers.dev/app?demo=1` shows the same screen with made-up data (used for the screenshots).
 
 ### If Deye rejects the login
 
