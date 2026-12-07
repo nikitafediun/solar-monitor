@@ -97,8 +97,9 @@ export class Snapshot {
   get batteryFlow(): { kind: FlowKind; watts: number } | null {
     const discharge = this.r?.discharge_power;
     const charge = this.r?.charge_power;
-    if (discharge) return { kind: "discharge", watts: discharge };
-    if (charge) return { kind: "charge", watts: charge };
+    // the station reports chargePower as a negative number (-3521 while charging from the grid)
+    if (discharge) return { kind: "discharge", watts: Math.abs(discharge) };
+    if (charge) return { kind: "charge", watts: Math.abs(charge) };
     const power = this.pick("battery_power", "inv_battery_power");
     if (power === null) return null;
     if (power > 0) return { kind: "discharge", watts: power };
@@ -106,8 +107,13 @@ export class Snapshot {
     return { kind: "idle", watts: 0 };
   }
 
+  /**
+   * Needs a frequency: 103-122 V at 0 Hz was seen on the GEN input with the
+   * generator off (induced voltage), so voltage alone does not count.
+   */
   get generatorRunning(): boolean {
-    return (this.r?.gen_voltage ?? 0) >= GEN_VOLTAGE_PRESENT || (this.r?.gen_frequency ?? 0) > 0;
+    const v = this.r?.gen_voltage;
+    return (this.r?.gen_frequency ?? 0) > 0 && (v === null || v === undefined || v >= GEN_VOLTAGE_PRESENT);
   }
 
   /** Runs now or produced energy today. GenDailyRunTime is not used: its meaning is unclear. */
@@ -249,8 +255,10 @@ export function batteryLines(s: Snapshot, o: StatusOptions): string[] {
   const est = estimateBattery(s, o.reservePercent, o.capacityOverrideKwh);
   if (est === null) {
     lines.push("  Оценку времени не посчитать: не хватает данных");
+  } else if (flow?.kind === "charge") {
+    lines.push("  Батарея заряжается, время разряда не считается");
   } else if (est.pvCoversLoad || est.hours === null) {
-    lines.push("  Солнце сейчас покрывает нагрузку, батарея не тратится");
+    lines.push((s.pvPower ?? 0) > 0 ? "  Солнце сейчас покрывает нагрузку, батарея не тратится" : "  Нагрузки нет, батарея не тратится");
   } else {
     lines.push(`  Хватит примерно на ${fmtDuration(est.hours * 3600)}`);
     lines.push(

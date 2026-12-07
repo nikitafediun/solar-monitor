@@ -147,3 +147,29 @@ describe("D1 reads", () => {
     expect(await dayStats(db, startOfLocalDay(NOW, TZ))).toEqual({ n: 2, socMin: 49, socMax: 52, pvPeak: 0 });
   });
 });
+
+describe("real values seen on 2026-12-07 evening", () => {
+  // grid charging the battery at night, induced voltage on the GEN input
+  const r = reading(
+    { chargePower: -3521, dischargePower: null, batteryPower: -3521, generationPower: 0, consumptionPower: 0, batterySOC: 57 },
+    { GenVoltage: "103.2", GeneratorFrequency: "0", GridRelayStatus: "Pull-in" },
+  );
+
+  it("shows charging as a positive number and no generator", () => {
+    const text = formatStatus(snap(r), opts);
+    expect(text).toContain("Батарея: 57%, заряжается 3,52 кВт");
+    expect(text).toContain("Батарея заряжается, время разряда не считается");
+    expect(text).not.toContain("Солнце сейчас покрывает");
+    expect(text).not.toContain("Генератор");
+  });
+
+  it("generator counts as running only with a frequency", () => {
+    expect(snap(reading({}, { GenVoltage: "231", GeneratorFrequency: "50" })).generatorRunning).toBe(true);
+    expect(snap(reading({}, { GenVoltage: "122.3", GeneratorFrequency: "0" })).generatorRunning).toBe(false);
+  });
+
+  it("no load and no sun: says so instead of 'sun covers the load'", () => {
+    const idle = reading({ chargePower: null, dischargePower: null, batteryPower: 0, generationPower: 0, consumptionPower: 0 });
+    expect(formatStatus(snap(idle), opts)).toContain("Нагрузки нет, батарея не тратится");
+  });
+});

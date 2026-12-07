@@ -106,10 +106,11 @@ class Snapshot:
         """("discharge" | "charge" | "idle", watts). Positive batteryPower was seen while discharging."""
         discharge = self.station_num("discharge_power")
         charge = self.station_num("charge_power")
+        # the station reports chargePower as a negative number while charging
         if discharge:
-            return "discharge", discharge
+            return "discharge", abs(discharge)
         if charge:
-            return "charge", charge
+            return "charge", abs(charge)
         power = self.station_num("battery_power")
         if power is None:
             power = self.num("BatteryPower")
@@ -123,9 +124,10 @@ class Snapshot:
 
     @property
     def generator_running(self) -> bool:
-        voltage = self.num("GenVoltage") or 0.0
         freq = self.num("GeneratorFrequency") or 0.0
-        return voltage >= GEN_VOLTAGE_PRESENT or freq > 0
+        # 103-122 V at 0 Hz was seen with the generator off (induced voltage): a frequency is required
+        voltage = self.num("GenVoltage")
+        return freq > 0 and (voltage is None or voltage >= GEN_VOLTAGE_PRESENT)
 
     @property
     def generator_seen(self) -> bool:
@@ -252,8 +254,11 @@ def battery_lines(snap: Snapshot, reserve_percent: float, capacity_override_kwh:
     est = estimate_battery(snap, reserve_percent, capacity_override_kwh)
     if est is None:
         lines.append("  Оценку времени не посчитать: не хватает данных")
+    elif flow is not None and flow[0] == "charge":
+        lines.append("  Батарея заряжается, время разряда не считается")
     elif est.pv_covers_load:
-        lines.append("  Солнце сейчас покрывает нагрузку, батарея не тратится")
+        lines.append("  Солнце сейчас покрывает нагрузку, батарея не тратится" if (snap.pv_power or 0) > 0
+                     else "  Нагрузки нет, батарея не тратится")
     else:
         lines.append(f"  Хватит примерно на {fmt_duration(est.hours * 3600)}")
         lines.append(

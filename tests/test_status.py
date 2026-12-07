@@ -129,3 +129,14 @@ def test_fmt_duration(seconds, text):
 def test_today_shows_generator_when_it_produced_energy(storage):
     snap = snapshot(storage, device=device_item(DailyProductionGenerator="3.20"))
     assert "Генератор: 3,2 кВт·ч" in format_today(snap, storage)
+
+
+def test_real_evening_values_grid_charging_and_induced_gen_voltage(storage):
+    station = {**load_fixture("station_latest.json"), "chargePower": -3521.0, "dischargePower": None,
+               "batteryPower": -3521.0, "generationPower": 0.0, "consumptionPower": 0.0, "batterySOC": 57.0}
+    device = device_item(GenVoltage="103.2", GeneratorFrequency="0", GridRelayStatus="Pull-in")
+    text = format_status(snapshot(storage, station=station, device=device), reserve_percent=20)
+    assert "Батарея: 57%, заряжается 3,52 кВт" in text
+    assert "Батарея заряжается, время разряда не считается" in text
+    assert "Солнце сейчас покрывает" not in text
+    assert "Генератор" not in text
