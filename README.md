@@ -142,6 +142,10 @@ Telegram allows either polling or a webhook. To go back to the Python bot: `./wo
 - No personal data in git: test fixtures are redacted real responses; raw dumps stay in the git-ignored `data/`. Raw JSON in D1 is cleared after 30 days.
 - Deye quota (~100,000 calls/month, 60/minute): 2 calls per run, ~17,500 a month; every call is counted in D1.
 
+## How it was built
+
+The project was developed together with [Claude Code](https://claude.com/claude-code); commits it helped with carry a `Co-Authored-By` line. The rules it worked under are in the repository: [`CLAUDE.md`](CLAUDE.md) (never read or print secrets, read-only against Deye, respect the API quota, no personal data in git) and [`.claude/settings.json`](.claude/settings.json), which blocks it from reading `.env`. Design decisions and the reasons for them are in [`docs/DECISIONS.md`](docs/DECISIONS.md); every feature was checked against live data before it was committed.
+
 ## Tests
 
 ```bash

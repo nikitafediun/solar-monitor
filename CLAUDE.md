@@ -13,7 +13,7 @@ Production runs on Cloudflare Workers (`worker/`, TypeScript, cron + D1). The Py
 
 ## Hard rules
 
-1. **Never read, print, log or commit secrets.** Do not open `.env` and never echo its values; a local Claude Code setting denies reading it. Worker secrets are set with `wrangler secret put` by the owner. If a credential is needed for a test, ask the owner to run the command.
+1. **Never read, print, log or commit secrets.** Do not open `.env` and never echo its values; `.claude/settings.json` denies reading it. Worker secrets are set with `wrangler secret put` by the owner. If a credential is needed for a test, ask the owner to run the command.
 2. **Read-only against Deye.** Use only monitoring endpoints. Never call any `/order/...` or `/strategy/...` control endpoint, never write to inverter registers. This system powers a real house.
 3. **Respect the API quota.** About 100,000 calls per month and 60 per minute. Poll no faster than every 2 minutes (the Worker uses 5). Cache the station and device lists, back off on 429 and 5xx, count every call.
 4. **The bot answers only the owner and approved members.** The owner is the `TELEGRAM_ALLOWED_CHAT_ID` secret; members are approved by the owner (`worker/src/members.ts`). Check the role on every update and every dashboard request.
