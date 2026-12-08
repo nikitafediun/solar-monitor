@@ -185,3 +185,7 @@ data/                git-ignored: local database and raw API dumps
 - **The runtime estimate is approximate:** it is not shown when the battery gives less than 50 W (the inverter's own standby draw), and otherwise assumes the current load continues and uses the inverter's rated capacity.
 - **Deye Developer Agreement.** Its text is shown only after signing in to the developer portal and was not reviewed for this README. Check it before publishing a fork.
 - Organisation (business) Deye accounts may need a `companyId` for the token. Not implemented.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

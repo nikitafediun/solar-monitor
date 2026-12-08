@@ -108,7 +108,8 @@ Stage 0 setup:
 - README rewritten around the Worker, with an "Operations" table: every message the bot can send, what it means and what to do.
 - Screenshots come from demo mode only (made-up data, no URL visible). The ring's CSS animation was removed: it added nothing and left screenshots half-drawn.
 - `scripts/check_publish.py` searches all tracked files and every commit for `.env` values (and the password's SHA-256), the personal fields of the real Deye responses in `data/`, bot tokens, `*.workers.dev` subdomains and e-mail addresses, printing only what kind was found. Run by Claude without `.env`: nothing found in 26 commits. The owner then ran the full check including `.env` (20 values, 27 commits): nothing found.
-- Commit author e-mail is a personal address; it becomes public with the history. Owner's decision whether to switch to the GitHub noreply address before the first push.
+- Commit author e-mail was a personal address. Before the first push (owner's decision) the whole history was rewritten to the GitHub noreply address, and the repository's git config uses it from now on. A bundle of the old history is kept in the git-ignored `data/`.
+- Licence: MIT (owner's decision), so the code can be read and reused.
 - Deye Developer Agreement: its text is shown only after signing in to the developer portal, so it could not be reviewed automatically. The owner checks it before publishing.
 
 ## 2026-12-08: Member access by invite link

@@ -37,7 +37,7 @@ PERSONAL_FIELDS = {"id": "station id", "name": "station name", "locationAddress"
 PATTERNS = {
     "Telegram bot token": re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b"),
     "workers.dev subdomain": re.compile(r"\b[a-z0-9-]+\.(?!example)[a-z0-9-]+\.workers\.dev\b"),
-    "e-mail address": re.compile(r"\b[A-Za-z0-9._%+-]+@(?!example\.com\b)(?!anthropic\.com\b)[A-Za-z0-9.-]+\.[a-z]{2,}\b"),
+    "e-mail address": re.compile(r"\b[A-Za-z0-9._%+-]+@(?!example\.com\b)(?!anthropic\.com\b)(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[a-z]{2,}\b"),
 }
 # Placeholders and fake values used on purpose in docs and tests.
 ALLOWED = {"user@example.com", "c@example.com", "e@example.com", "noreply@anthropic.com"}
