@@ -7,3 +7,6 @@ data/
 .DS_Store
 *.egg-info/
 .env.tmp.*
+CLAUDE.local.md
+docs/FIRST_PROMPT.md
+docs/SETUP_PROMPT.md
