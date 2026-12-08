@@ -110,7 +110,7 @@ Stage 0 setup:
 - `scripts/check_publish.py` searches all tracked files and every commit for `.env` values (and the password's SHA-256), the personal fields of the real Deye responses in `data/`, bot tokens, `*.workers.dev` subdomains and e-mail addresses, printing only what kind was found. Run by Claude without `.env`: nothing found in 26 commits. The owner then ran the full check including `.env` (20 values, 27 commits): nothing found.
 - Commit author e-mail was a personal address. Before the first push (owner's decision) the whole history was rewritten to the GitHub noreply address, and the repository's git config uses it from now on. A bundle of the old history is kept in the git-ignored `data/`.
 - Licence: MIT (owner's decision), so the code can be read and reused.
-- Deye Developer Agreement: its text is shown only after signing in to the developer portal, so it could not be reviewed automatically. The owner checks it before publishing.
+- Deye Developer Agreement (version of 1 Jan 2025, linked from the signed-in Application page) was read before publishing. It does not forbid publishing your own application's code and says the developer keeps the rights to it. What it forbids is handled: keys and tokens are never in git, the collector polls well under the quota, and the README says the project is not affiliated with or endorsed by Deye.
 
 ## 2026-12-08: Member access by invite link
 

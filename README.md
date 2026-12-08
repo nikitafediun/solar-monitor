@@ -8,6 +8,8 @@ Read-only monitoring for a home Deye hybrid solar system (8 kW inverter, 10 kWh 
 
 Screenshots are from the demo mode (`/app?demo=1`): the values are made up.
 
+A personal project, not affiliated with or endorsed by Deye. "Deye" and "Deye Cloud" are used only to name the system and API this code talks to.
+
 ## Architecture
 
 ```mermaid
@@ -183,7 +185,7 @@ data/                git-ignored: local database and raw API dumps
 - **One station, one inverter.** The code reads all stations but the bot and dashboard show the newest reading.
 - **House load is visible only during outages.** In this house the home runs from the grid directly while the grid is on (the inverter reports 0 W load and 0 W on its CT); the inverter carries the house only when the grid is gone. So with the grid on the bot says the load is not visible instead of "0 W", and "today's consumption" covers outage time only. Measuring the house all the time would need a CT on the house feed.
 - **The runtime estimate is approximate:** it is not shown when the battery gives less than 50 W (the inverter's own standby draw), and otherwise assumes the current load continues and uses the inverter's rated capacity.
-- **Deye Developer Agreement.** Its text is shown only after signing in to the developer portal and was not reviewed for this README. Check it before publishing a fork.
+- **Deye Developer Agreement** ([text](https://eu1.deyecloud.com/EU-DeyeCloudDeveloperAgreement-en.html), version of 1 Jan 2025). It allows use of the API for monitoring your own plants; you keep the rights to your own application. It forbids passing your AppID, AppSecret or token to anyone, commercial resale of API access, overloading Deye's servers, and implying Deye's endorsement. Each user of this code needs their own Deye developer application and must accept the agreement themselves.
 - Organisation (business) Deye accounts may need a `companyId` for the token. Not implemented.
 
 ## License
