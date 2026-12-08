@@ -122,3 +122,14 @@ Stage 0 setup:
 - `checkInitData` now only proves who opened the Mini App; the caller decides access from the members table.
 - House alerts are committed on the owner's delivery; copies to members are best effort, so a member who blocked the bot cannot cause repeats.
 - Live data texts: with the grid on, the inverter reports 0 W house load because the house runs from the grid directly. The bot now says the load is not visible instead of "0 W", and `/today` says its consumption covers outages only. A battery draw under 50 W (15 W seen) is standby: no "22 days left" estimate. Same change in the Python reference.
+
+## 2026-12-09: Today's energy from lifetime counters
+
+- The 21:00 summary of 2026-12-08 said "charged 0.1 kWh" while the battery went from 59 % to 96 % twice on grid power. Checked read-only against the stored raw JSON: `DailyChargingEnergy` misses grid charging and `DailyEnergyPurchased` stays 0 on this system; `TotalChargeEnergy` / `TotalDischargeEnergy` are right (details in DEYE_API_NOTES.md).
+- Charged/discharged today = lifetime counter now − the reading closest to local midnight (within 10 minutes; one before midnight counts only within that window). Without such a reading the figures start at the first reading of the day and the text says from when. A counter that goes backwards gives no figure instead of a negative one. If the lifetime counters are missing, the text falls back to the daily counters with a note that they miss grid charging.
+- Grid import has no usable counter, so it is a trapezoid integral of `TotalGridPower` (import only, export ignored) between neighbouring readings, clipped at midnight. Intervals longer than 15 minutes are not filled in; they are listed as gaps. The line says it is approximate and covers only what the inverter took, not the whole house. Integrating 8 December gives 7.0 kWh.
+- Balance check: SOC at the start + (charged − discharged) / capacity, clamped to 0-100 %, against the SOC now. Allowed difference: 8 points + 10 % of the day's throughput in points, because conversion losses and the BMS's own SOC estimate drift more on busy days. 8 December: 75 % → expected 100 %, real 95 %, allowed ±18.5: in order. With the old "0.1 kWh" it would have expected 36 %: flagged. It is a line in `/today` and the summary, not an alert.
+- Storage: migration 0004 adds two nullable columns and fills them from the raw JSON still kept (30 days), so the figures are right from the first day. Nullable columns mean the old code keeps working before the deploy and after a rollback. The Python reference already stores every data point, so it only needed a query.
+- No extra Deye calls: both counters already come in every `device/latest` answer. The generator and `GenDailyRunTime` are unchanged (owner's decision).
+- Any error while loading these figures falls back to the previous text, so `/today` and the summary always answer.
+

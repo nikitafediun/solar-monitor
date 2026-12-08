@@ -30,6 +30,7 @@ flowchart LR
 |---|---|---|
 | Collector | `worker/src/collector.ts`, `deye.ts` | `station/latest` + `device/latest` per run; token (valid ~60 days) and device list cached in D1; one row per reading |
 | Alerts | `worker/src/alerts.ts`, `notify.ts` | rules as pure functions; a state change is saved only after Telegram accepted the message |
+| Energy | `worker/src/energy.ts` | today's battery charge/discharge = lifetime counter now − at midnight; grid import from power between readings; battery balance check |
 | Bot | `worker/src/bot.ts` | `/status`, `/today`, `/ping`, buttons; webhook secret, owner-only, redelivery-safe |
 | Dashboard | `worker/src/app-page.ts`, `dashboard.ts` | Mini App page and its API |
 | Access | `worker/src/webapp-auth.ts` | Telegram `initData` signature and owner id |
@@ -39,7 +40,7 @@ The Python version in `src/` was the first implementation (it ran on a Mac). It 
 
 ## Features
 
-- **Telegram bot.** `/status` (sun, house load, battery % and power, approximate runtime, grid, data age), `/today` (the inverter's daily counters plus our own min/max), `/ping`. Buttons under every answer: Статус, Сегодня, Батарея, График, and «Открыть дашборд».
+- **Telegram bot.** `/status` (sun, house load, battery % and power, approximate runtime, grid, data age), `/today` (today's energy: battery charged/discharged from the inverter's lifetime counters, grid import estimated from power, a battery balance check, plus our own min/max), `/ping`. Buttons under every answer: Статус, Сегодня, Батарея, График, and «Открыть дашборд».
 - **Alerts:** battery below 30 %, grid lost and back (with the outage length), no new data for 20 minutes.
 - **Failure alerts:** Deye not answering (two runs in a row), Deye login rejected, more than 80 % of the monthly Deye quota used, D1 write errors. Each is sent once, then «снова работает» on recovery.
 - **Daily summary** at 21:00 Europe/Kyiv.
@@ -64,6 +65,8 @@ What each message means and what to do. The texts are the ones the bot sends.
 | «Использовано N% месячного лимита вызовов Deye» | More than 80 % of the 100,000 calls/month | See the "Deye calls" query below. Normal use is ~17,500/month; something is calling too often. |
 | «Сбой: не удалось записать данные в базу D1» | D1 refused a write (at most one message per hour) | Look at the [Cloudflare status page](https://www.cloudflarestatus.com) and the Worker logs (`npx wrangler tail solar-monitor`). |
 | «Вход в Deye снова работает», «Deye снова работает», «Запись в базу D1 снова работает» | Recovery | Nothing. |
+| «Внимание: баланс батареи не сходится» (in `/today` and the summary) | Battery % at midnight plus today's charged − discharged does not land near the % now, even allowing for losses | Nothing urgent: the inverter's counters may be off for that day. If it repeats, compare with the Deye app. |
+| «Пропуски в замерах, не учтены» (in `/today`) | Readings were missing for more than 15 minutes; the grid estimate leaves that time out | Nothing; it explains why «Из сети» may be low. |
 | «Запрос доступа: Имя (@username), id …» | Someone opened one of your invite links | «Разрешить» if you know this person, otherwise «Отклонить». Check the full list any time with `/members`. |
 | UptimeRobot e-mail "solar-monitor is DOWN" | `/health` answered 503: no successful collection for 15 minutes, or the Worker is unreachable | Send `/ping` to the bot. Then `npx wrangler tail solar-monitor` to see the cron runs. |
 
@@ -86,6 +89,22 @@ cd worker && npx wrangler d1 execute solar-monitor --remote --command "DELETE FR
 ```
 
 The next cron run (within 5 minutes) tries once. If it is refused again, the flag comes back and nothing else happens.
+
+### Updating the Worker safely
+
+Order matters when an update adds a migration: copy the database, apply the migration, then deploy the code. The new columns are nullable, so the old code keeps working between the two steps, and after a rollback.
+
+```bash
+cd worker
+npx wrangler d1 export solar-monitor --remote --output=../data/backup-$(date +%Y%m%d-%H%M).sql   # 1. copy (git-ignored data/)
+npx wrangler d1 migrations list solar-monitor --remote      # 2. see what is pending
+npx wrangler d1 migrations apply solar-monitor --remote     #    and apply it
+npx wrangler deploy                                         # 3. new code
+```
+
+Check with `/today` in the bot and `npx wrangler tail solar-monitor` for a cron run or two.
+
+To go back: `npx wrangler rollback` returns the previous version of the code in seconds; the extra columns do not bother it, so the migration needs no undo. Only if data itself were damaged: `npx wrangler d1 time-travel restore solar-monitor --timestamp=<unix time before the migration>` (D1 keeps 7 days on the free plan), or load the export into a new database.
 
 ### Uptime monitoring with UptimeRobot
 
@@ -149,9 +168,9 @@ The project was developed together with [Claude Code](https://claude.com/claude-
 ## Tests
 
 ```bash
-cd worker && npm test          # 117 Vitest tests in local workerd, fake fetch, local D1
+cd worker && npm test          # 136 Vitest tests in local workerd, fake fetch, local D1
 cd worker && npm run typecheck
-pytest                         # 102 tests of the Python reference version
+pytest                         # 118 tests of the Python reference version
 ```
 
 No test touches the network. Fixtures are redacted real API responses.
@@ -186,6 +205,7 @@ data/                git-ignored: local database and raw API dumps
 - **CPU on the free plan.** A cron run (two Deye calls, a D1 batch, alert rules) measured 6 to 17 ms of CPU against the documented 10 ms limit. All runs completed so far. If Cloudflare starts stopping them, `/health` goes red; the fix would be to split collection and alerts into separate runs, or the $5 paid plan.
 - **Data is as fresh as Deye Cloud:** the logger uploads every 3 to 5 minutes, so alerts can be up to ~10 minutes late.
 - **Field names come from observation.** `GridRelayStatus` "Break" is the only no-grid value seen; any other value counts as grid present. If a generator feeds the GRID input, the bot cannot tell it from the utility grid. `chargePower` arrives as a negative number. The GEN input shows ~100-120 V at 0 Hz with the generator off, so a generator counts as running only with a frequency. `GenDailyRunTime` is shown but its meaning is unclear.
+- **The inverter's daily energy counters are unreliable here.** `DailyChargingEnergy` leaves out charging from the grid (it always equals the solar figure), and `DailyEnergyPurchased` stays at 0 while the grid charges the battery at 3.7 kW. So `/today` takes charged/discharged from the lifetime counters (`TotalChargeEnergy`, `TotalDischargeEnergy`: value now minus the reading closest to midnight) and estimates grid import by integrating `TotalGridPower` between readings. That estimate covers only what the inverter took, not the whole house, and leaves out gaps longer than 15 minutes, which it names. A balance check (battery % at midnight + charged − discharged vs % now, with an allowance for losses that grows with the energy moved) shows whether the figures add up.
 - **One station, one inverter.** The code reads all stations but the bot and dashboard show the newest reading.
 - **House load is visible only during outages.** In this house the home runs from the grid directly while the grid is on (the inverter reports 0 W load and 0 W on its CT); the inverter carries the house only when the grid is gone. So with the grid on the bot says the load is not visible instead of "0 W", and "today's consumption" covers outage time only. Measuring the house all the time would need a CT on the house feed.
 - **The runtime estimate is approximate:** it is not shown when the battery gives less than 50 W (the inverter's own standby draw), and otherwise assumes the current load continues and uses the inverter's rated capacity.

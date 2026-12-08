@@ -106,7 +106,7 @@ class BotService:
                              stale_minutes=self.settings.alerts.stale_minutes)
 
     def today_text(self) -> str:
-        return format_today(self.snapshot(), self.storage)
+        return format_today(self.snapshot(), self.storage, capacity_override_kwh=self.settings.capacity_kwh)
 
     def poll_cycle(self) -> list[str]:
         """Collect once (blocking, run it in a worker thread), then return alert messages."""

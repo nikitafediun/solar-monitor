@@ -39,6 +39,9 @@ export const DEVICE_NUMBER_KEYS = {
   DailyDischargingEnergy: "battery_out_today_kwh",
   DailyProductionGenerator: "gen_today_kwh",
   GenDailyRunTime: "gen_runtime_today_h",
+  // lifetime counters: today's charge/discharge = now − at midnight (DailyChargingEnergy misses grid charging)
+  TotalChargeEnergy: "battery_charge_total_kwh",
+  TotalDischargeEnergy: "battery_discharge_total_kwh",
 } as const;
 
 export type ReadingRow = Record<string, string | number | null>;

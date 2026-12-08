@@ -10,6 +10,7 @@
 import { dataAlerts, failureAlerts, type AlertStates, type CollectStatus, type Outgoing } from "./alerts";
 import type { RunOutcome } from "./cron";
 import type { Settings } from "./settings";
+import { loadDayEnergy } from "./energy";
 import { Snapshot, formatStatus, formatToday, startOfLocalDay, zoned } from "./status";
 import { dayStats, kvGet, kvSet, latestReading, monthCalls } from "./store";
 import type { Telegram } from "./telegram";
@@ -90,14 +91,16 @@ export async function notify(
   const day = summaryDue(states, now, s);
   if (day && snap.hasData) {
     let stats = null;
+    const midnight = startOfLocalDay(now, s.timeZone);
     try {
-      stats = await dayStats(db, startOfLocalDay(now, s.timeZone));
+      stats = await dayStats(db, midnight);
     } catch {
       // summary without our own stats
     }
+    const energy = await loadDayEnergy(db, snap, midnight, s.capacityOverrideKwh); // null on error: old counters
     outgoing.push({
       key: "daily_summary",
-      text: `Сводка за день\n\n${formatToday(snap, stats)}\n\nСейчас:\n${formatStatus(snap, { reservePercent: s.reservePercent, capacityOverrideKwh: s.capacityOverrideKwh, staleMinutes: s.alerts.staleMinutes })}`,
+      text: `Сводка за день\n\n${formatToday(snap, stats, energy)}\n\nСейчас:\n${formatStatus(snap, { reservePercent: s.reservePercent, capacityOverrideKwh: s.capacityOverrideKwh, staleMinutes: s.alerts.staleMinutes })}`,
       state: { active: false, since: null, lastSent: now, detail: day },
     });
   }

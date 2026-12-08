@@ -1,5 +1,6 @@
 /** D1 access: readings, small key/value cache, API call counter, retention. */
 import type { CachedToken, TokenStore } from "./deye";
+import type { EnergyPoint } from "./energy";
 import type { ReadingRow } from "./parse";
 import type { DayStats, Reading } from "./status";
 import { utcDay } from "./util";
@@ -108,6 +109,22 @@ export async function dayStats(db: D1Database, fromTs: number): Promise<DayStats
     .bind(fromTs)
     .first<DayStats>();
   return row ?? { n: 0, socMin: null, socMax: null, pvPeak: null };
+}
+
+/**
+ * Readings for today's energy figures, in measurement order. `fromTs` should be
+ * a little before midnight so the reading closest to midnight is included.
+ */
+export async function dayEnergyPoints(db: D1Database, fromTs: number): Promise<EnergyPoint[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT COALESCE(device_time, station_time, fetched_at) AS t, COALESCE(battery_soc, inv_soc) AS soc, " +
+        "COALESCE(grid_power, inv_grid_power) AS gridW, battery_charge_total_kwh AS chargeTotal, " +
+        "battery_discharge_total_kwh AS dischargeTotal FROM readings WHERE fetched_at >= ? ORDER BY t, id",
+    )
+    .bind(fromTs)
+    .all<EnergyPoint>();
+  return results;
 }
 
 /** Deye calls counted this UTC month ("YYYY-MM"). */

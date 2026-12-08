@@ -13,6 +13,7 @@
  *    by Telegram never produces a second answer.
  */
 import type { Settings } from "./settings";
+import { loadDayEnergy } from "./energy";
 import { Snapshot, batteryLines, fmtAge, formatStatus, formatToday, startOfLocalDay, zoned, type StatusOptions } from "./status";
 import { apiCallsSince, dayStats, hourlySoc, kvGet, kvSet, latestReading } from "./store";
 import type { InlineKeyboard, Telegram } from "./telegram";
@@ -85,8 +86,11 @@ export async function answer(cmd: string, c: Ctx): Promise<string> {
   switch (cmd) {
     case "status":
       return formatStatus(snap, statusOpts(c.settings));
-    case "today":
-      return formatToday(snap, await dayStats(c.db, startOfLocalDay(c.now, c.settings.timeZone)));
+    case "today": {
+      const midnight = startOfLocalDay(c.now, c.settings.timeZone);
+      const energy = await loadDayEnergy(c.db, snap, midnight, c.settings.capacityOverrideKwh);
+      return formatToday(snap, await dayStats(c.db, midnight), energy);
+    }
     case "battery": {
       if (!snap.hasData) return "Данных пока нет.";
       const r = snap.r!;

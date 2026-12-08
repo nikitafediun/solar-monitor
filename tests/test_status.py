@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from conftest import load_fixture
@@ -113,8 +115,10 @@ def test_today_text(storage):
     text = format_today(snap, storage)
     assert "Солнце: 0,4 кВт·ч" in text
     assert "Потребление дома: 4,8 кВт·ч" in text
-    assert "Из сети: 0,0 кВт·ч, в сеть: 0,0 кВт·ч" in text
-    assert "заряжено 0,4 кВт·ч, отдано 4,8 кВт·ч" in text
+    # one evening reading: the lifetime counters start there, and the text says so
+    assert "Из сети: нет данных (мало замеров), в сеть: 0,0 кВт·ч" in text
+    assert re.search(r"Батарея: заряжено 0,0 кВт·ч, отдано 0,0 кВт·ч\n  \(по общим счётчикам инвертора "
+                     r"с \d\d:\d\d: замера около полуночи нет\)", text)
     assert "Генератор" not in text
     assert "Счётчик инвертора GenDailyRunTime: 12,8 ч (значение неясно, не обязательно работа генератора)" in text
     assert "заряд батареи от 52% до 52%" in text

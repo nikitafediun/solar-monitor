@@ -66,6 +66,9 @@ describe("commands and buttons", () => {
     await handleUpdate(msg("/today", 1), c);
     await handleUpdate(msg("/ping@ExampleSolarBot", 2), c);
     expect(sent()[0]!.text).toContain("Потребление дома: 4,8 кВт·ч");
+    // one evening reading: the lifetime counters start there, and the text says so
+    expect(sent()[0]!.text).toMatch(/Батарея: заряжено 0,0 кВт·ч, отдано 0,0 кВт·ч\n {2}\(по общим счётчикам инвертора с \d\d:\d\d: замера около полуночи нет\)/);
+    expect(sent()[0]!.text).toContain("Из сети: нет данных (мало замеров)");
     expect(sent()[1]!.text).toContain("Бот на связи");
   });
 

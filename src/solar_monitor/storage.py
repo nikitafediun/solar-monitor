@@ -216,6 +216,23 @@ class Storage:
             (int(since),),
         ).fetchone()
 
+    def energy_points_since(self, since: float) -> list[sqlite3.Row]:
+        """Inverter readings measured at or after `since`, reduced to what energy.py needs.
+
+        `since` should be a little before midnight so the reading closest to
+        midnight is included.
+        """
+        return self.conn.execute(
+            "SELECT r.collection_time AS t, "
+            "MAX(CASE WHEN p.key = 'SOC' THEN p.value_num END) AS soc, "
+            "MAX(CASE WHEN p.key = 'TotalGridPower' THEN p.value_num END) AS grid_w, "
+            "MAX(CASE WHEN p.key = 'TotalChargeEnergy' THEN p.value_num END) AS charge_total, "
+            "MAX(CASE WHEN p.key = 'TotalDischargeEnergy' THEN p.value_num END) AS discharge_total "
+            "FROM device_readings r JOIN device_points p ON p.reading_id = r.id "
+            "WHERE r.collection_time >= ? GROUP BY r.id ORDER BY r.collection_time, r.id",
+            (int(since),),
+        ).fetchall()
+
     # ----- alert state ---------------------------------------------------
 
     def get_alert_state(self, name: str) -> sqlite3.Row | None:

@@ -159,6 +159,7 @@ describe("notify (D1 + fake Telegram)", () => {
     expect(r1.sent).toContain("daily_summary");
     const summary = f.requests.find((q) => String(q.body.text).startsWith("Сводка за день"))!;
     expect(summary.body.text).toContain("Потребление дома: 4,8 кВт·ч");
+    expect(summary.body.text).toContain("замера около полуночи нет");
     const before = f.requests.length;
     await notify(db, tg, 42, collected, settings, at2100 + 300, 7);
     expect(f.requests.filter((q) => String(q.body.text).startsWith("Сводка")).length).toBe(1);
