@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildReading } from "../src/parse";
 import {
-  estimateBattery, fmtDuration, formatStatus, formatToday, Snapshot, startOfLocalDay, type Reading,
+  estimateBattery, fmtDate, fmtDuration, formatBattery, formatStatus, formatToday, Snapshot, startOfLocalDay, type Reading,
 } from "../src/status";
 import { dayStats, insertReadingStatement, latestReading } from "../src/store";
 import { clone, fixtures, freshDb } from "./helpers";
@@ -72,25 +72,25 @@ describe("estimateBattery", () => {
 describe("formatStatus (same text as the Python bot)", () => {
   it("shows the current values", () => {
     const text = formatStatus(snap(), opts);
-    expect(text).toContain("Солнце: 0 Вт");
-    expect(text).toContain("Потребление дома: 704 Вт");
-    expect(text).toContain("Батарея: 52%, разряжается 816 Вт");
-    expect(text).toContain("Хватит примерно на 4 ч 04 мин");
-    expect(text).toContain("(52% − 20% резерв) × 10,4 кВт·ч [200 А·ч × 51,8 В] ÷ 0,82 кВт (разряд батареи сейчас)");
-    expect(text).toContain("Сеть (вход GRID): нет (реле: Break)");
-    expect(text).toContain("Солнце за сегодня: 0,4 кВт·ч");
-    expect(text).toContain("(2 мин назад)");
+    expect(text.split("\n")).toEqual([
+      "☀️ Солнце: сейчас 0 Вт, за сегодня 0,4 кВт·ч",
+      "🏠 Дом: 704 Вт",
+      "🔋 Батарея: 52%, разряжается 816 Вт",
+      "   ⏳ хватит примерно на 4 ч 04 мин (до резерва 20%, при неизменной нагрузке)",
+      "🔌 Сеть: ❌ нет (инвертор отключён от сети)",
+      "ℹ️ Данные от 20:08 (2 мин назад)",
+    ]);
     expect(text).not.toContain("Генератор");
     expect(text).not.toContain("устарели");
   });
 
   it("shows a running generator", () => {
     const text = formatStatus(snap(reading({}, { GenVoltage: "231.0", GeneratorFrequency: "50.0" })), opts);
-    expect(text).toContain("Генератор: работает, 231 В, 50,0 Гц");
+    expect(text).toContain("🔧 Генератор: работает, 231 В, 50,0 Гц");
   });
 
   it("warns about stale data", () => {
-    expect(formatStatus(snap(reading(), STATION_TIME + 25 * 60), opts)).toContain("Возможно, на станции нет интернета");
+    expect(formatStatus(snap(reading(), STATION_TIME + 25 * 60), opts)).toContain("⚠️ Данные устарели. Возможно, на станции нет интернета.");
   });
 
   it("handles no data", () => {
@@ -104,23 +104,57 @@ describe("formatStatus (same text as the Python bot)", () => {
 });
 
 describe("formatToday", () => {
-  it("shows the inverter's daily counters and our own stats", () => {
+  it("shows the inverter's counters, our own stats and a warning when our figures are missing", () => {
     const text = formatToday(snap(), { n: 3, socMin: 50, socMax: 60, pvPeak: 1500 });
-    expect(text).toContain("Солнце: 0,4 кВт·ч");
-    expect(text).toContain("Потребление дома: 4,8 кВт·ч");
-    expect(text).toContain("Из сети: 0,0 кВт·ч, в сеть: 0,0 кВт·ч");
-    expect(text).toContain("заряжено 0,4 кВт·ч, отдано 4,8 кВт·ч");
-    expect(text).not.toContain("Генератор:");
-    expect(text).toContain("Счётчик инвертора GenDailyRunTime: 12,8 ч (значение неясно, не обязательно работа генератора)");
-    expect(text).toContain("заряд батареи от 50% до 60%, пик солнца 1,50 кВт");
+    expect(text.split("\n")).toEqual([
+      "📅 Сегодня, 7 декабря",
+      "",
+      "☀️ Солнце: 0,4 кВт·ч (пик 1,50 кВт)",
+      "🔋 Батарея: сейчас 52% (за день 50–60%)",
+      "   заряжено 0,4 · отдано 4,8 кВт·ч",
+      "🔌 Из сети: нет данных · в сеть: 0,0",
+      "🏠 Дом: 4,8 кВт·ч (видно только при отключениях)",
+      "",
+      "⚠️ Заряд и отдача из дневных счётчиков инвертора: зарядку от сети они не видят",
+      "ℹ️ Данные от 20:08 (2 мин назад)",
+    ]);
+    expect(text).not.toContain("GenDailyRunTime"); // moved to the battery button
   });
 
   it("shows the generator when it produced energy", () => {
-    expect(formatToday(snap(reading({}, { DailyProductionGenerator: "3.20" })), null)).toContain("Генератор: 3,2 кВт·ч");
+    expect(formatToday(snap(reading({}, { DailyProductionGenerator: "3.20" })), null)).toContain("🔧 Генератор: 3,2 кВт·ч");
   });
 
   it("warns when the inverter data is from an earlier day", () => {
-    expect(formatToday(snap(reading(), NOW + 86_400), null)).toContain("счётчики могут относиться ко вчерашнему дню");
+    expect(formatToday(snap(reading(), NOW + 86_400), null)).toContain("⚠️ Последние данные инвертора за 07.12, счётчики могут относиться ко вчерашнему дню");
+  });
+
+  it("names the date in Russian", () => {
+    expect(fmtDate(Date.UTC(2026, 0, 31, 12) / 1000, TZ)).toBe("31 января");
+  });
+});
+
+describe("formatBattery", () => {
+  it("explains the technical values", () => {
+    const text = formatBattery(snap(), { ...opts, batteryLowPercent: 30 });
+    expect(text.split("\n")).toEqual([
+      "🔋 Батарея: 52%, разряжается 816 Вт",
+      "⏳ До резерва 20%: примерно 4 ч 04 мин (при неизменной нагрузке)",
+      "",
+      "Запас сейчас: ≈5,4 кВт·ч из 10,4",
+      "За сегодня: заряжено 0,4 кВт·ч · отдано 4,8 кВт·ч (дневные счётчики инвертора)",
+      "",
+      "⚙️ Напряжение батареи: 51,8 В",
+      "⚙️ Ёмкость: 200 А·ч (≈10,4 кВт·ч)",
+      "⚙️ Алерт, если заряд ниже 30%",
+      "⚙️ Реле сети: Break (разомкнуто, сети нет)",
+      "⚙️ GenDailyRunTime: 12,8 ч (значение неясно)",
+      "ℹ️ Данные от 20:08 (2 мин назад)",
+    ]);
+  });
+
+  it("names a capacity from the settings", () => {
+    expect(formatBattery(snap(), { ...opts, capacityOverrideKwh: 10.24 })).toContain("⚙️ Ёмкость: 10,2 кВт·ч (задана в настройках)");
   });
 });
 
@@ -157,8 +191,10 @@ describe("real values seen on 2026-12-07 evening", () => {
 
   it("shows charging as a positive number and no generator", () => {
     const text = formatStatus(snap(r), opts);
-    expect(text).toContain("Батарея: 57%, заряжается 3,52 кВт");
-    expect(text).toContain("Батарея заряжается, время разряда не считается");
+    expect(text).toContain("🔋 Батарея: 57%, заряжается 3,52 кВт");
+    expect(text).not.toContain("⏳");
+    expect(text).toContain("🔌 Сеть: ✅ есть, инвертор берёт 0 Вт"); // the fixture's TotalGridPower is 0
+    expect(formatBattery(snap(r), opts)).toContain("⏳ Заряжается, время разряда не считается");
     expect(text).not.toContain("Солнце сейчас покрывает");
     expect(text).not.toContain("Генератор");
   });
@@ -170,7 +206,8 @@ describe("real values seen on 2026-12-07 evening", () => {
 
   it("no load and no sun: says so instead of 'sun covers the load'", () => {
     const idle = reading({ chargePower: null, dischargePower: null, batteryPower: 0, generationPower: 0, consumptionPower: 0 });
-    expect(formatStatus(snap(idle), opts)).toContain("Нагрузки нет, батарея не тратится");
+    expect(formatStatus(snap(idle), opts)).toContain("🔋 Батарея: 52%, без нагрузки");
+    expect(formatBattery(snap(idle), opts)).toContain("⏳ Нагрузки нет, батарея не тратится");
   });
 });
 
@@ -180,20 +217,20 @@ describe("grid on: the inverter does not see the house (real values, 2026-12-07)
   it("does not claim the house uses 0 W", () => {
     const r = reading({ chargePower: null, dischargePower: null, batteryPower: 0, generationPower: 0, consumptionPower: 0 }, gridOn);
     const text = formatStatus(snap(r), opts);
-    expect(text).toContain("Потребление дома: не видно, пока есть сеть");
-    expect(text).not.toContain("Потребление дома: 0 Вт");
-    expect(text).toContain("Дом питается от сети, батарея не тратится");
+    expect(text).toContain("🏠 Дом: не видно, пока есть сеть");
+    expect(text).not.toContain("Дом: 0 Вт");
+    expect(formatBattery(snap(r), opts)).toContain("⏳ Дом питается от сети, батарея не тратится");
   });
 
   it("a 15 W trickle from the battery is standby, not '22 days left'", () => {
     const r = reading({ chargePower: null, dischargePower: 15, batteryPower: 15, generationPower: 0, consumptionPower: 0, batterySOC: 90 }, gridOn);
     const text = formatStatus(snap(r), opts);
-    expect(text).toContain("Батарея почти не расходуется, время разряда не считается");
-    expect(text).not.toContain("Хватит");
+    expect(text).not.toContain("хватит");
+    expect(formatBattery(snap(r), opts)).toContain("⏳ Почти не расходуется, время разряда не считается");
   });
 
   it("during an outage the load is shown as usual", () => {
     const r = reading({ consumptionPower: 704 }, { GridRelayStatus: "Break" });
-    expect(formatStatus(snap(r), opts)).toContain("Потребление дома: 704 Вт");
+    expect(formatStatus(snap(r), opts)).toContain("🏠 Дом: 704 Вт");
   });
 });

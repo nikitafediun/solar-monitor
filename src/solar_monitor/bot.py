@@ -94,7 +94,8 @@ class BotService:
         self.collector = collector
         self.storage = storage
         self.settings = settings
-        self.engine = AlertEngine(storage, settings.alerts)
+        self.engine = AlertEngine(storage, settings.alerts, reserve_percent=settings.reserve_percent,
+                                  capacity_kwh=settings.capacity_kwh)
         self._clock = clock
 
     def snapshot(self) -> Snapshot:

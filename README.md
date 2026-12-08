@@ -31,6 +31,7 @@ flowchart LR
 | Collector | `worker/src/collector.ts`, `deye.ts` | `station/latest` + `device/latest` per run; token (valid ~60 days) and device list cached in D1; one row per reading |
 | Alerts | `worker/src/alerts.ts`, `notify.ts` | rules as pure functions; a state change is saved only after Telegram accepted the message |
 | Energy | `worker/src/energy.ts` | today's battery charge/discharge = lifetime counter now − at midnight; grid import from power between readings; battery balance check |
+| Chart | `worker/src/chart.ts` | the «График» text: hourly bars in `<pre>` (sent as Telegram HTML), outages and grid charging |
 | Bot | `worker/src/bot.ts` | `/status`, `/today`, `/ping`, buttons; webhook secret, owner-only, redelivery-safe |
 | Dashboard | `worker/src/app-page.ts`, `dashboard.ts` | Mini App page and its API |
 | Access | `worker/src/webapp-auth.ts` | Telegram `initData` signature and owner id |
@@ -40,8 +41,8 @@ The Python version in `src/` was the first implementation (it ran on a Mac). It 
 
 ## Features
 
-- **Telegram bot.** `/status` (sun, house load, battery % and power, approximate runtime, grid, data age), `/today` (today's energy: battery charged/discharged from the inverter's lifetime counters, grid import estimated from power, a battery balance check, plus our own min/max), `/ping`. Buttons under every answer: Статус, Сегодня, Батарея, График, and «Открыть дашборд».
-- **Alerts:** battery below 30 %, grid lost and back (with the outage length), no new data for 20 minutes.
+- **Telegram bot.** `/status` (sun, house load, battery % and power, approximate runtime, grid, data age), `/today` (today's energy: battery charged/discharged from the inverter's lifetime counters, grid import estimated from power, a battery balance check, plus our own min/max), `/ping`. Buttons under every answer: Статус, Сегодня, Батарея (time left, stored kWh, today's charge and the balance in detail, voltage, capacity, grid relay), График (battery % per hour for 24 h, with when the grid was gone and when it charged the battery), and «Открыть дашборд». Texts use one emoji per section (☀️ 🔋 🔌 🏠) and ⚠️ only when something needs attention.
+- **Alerts:** battery below 30 % and grid lost (both with how long the battery lasts at the current load), grid back (with the outage length and battery %), no new data for 20 minutes.
 - **Failure alerts:** Deye not answering (two runs in a row), Deye login rejected, more than 80 % of the monthly Deye quota used, D1 write errors. Each is sent once, then «снова работает» on recovery.
 - **Daily summary** at 21:00 Europe/Kyiv.
 - **Dashboard** (Telegram Mini App): battery ring (green above 60 %, amber 30-60 %, red below 30 %), charge/discharge power and runtime, sun/house/grid cards, battery chart for 24 h or 7 days. Telegram theme colours.
@@ -54,19 +55,19 @@ What each message means and what to do. The texts are the ones the bot sends.
 
 | Message | What happened | What to do |
 |---|---|---|
-| «Заряд батареи N%, ниже порога 30%» | Battery is low; a reminder comes every hour while it lasts | Turn off heavy loads (boiler, heater, oven). Check `/status`: "хватит примерно на …" is the time left down to the 20 % reserve at the current load. |
-| «Заряд батареи восстановился» | Back at 35 % or more | Nothing. |
-| «Сеть пропала (вход GRID…)» | The inverter's grid relay opened: power cut, or the grid breaker is off | Check whether it is a general outage. The house runs on battery and sun; watch the battery alert. |
-| «Сеть вернулась… Её не было около …» | Grid is back | Nothing; the outage length is in the message. |
-| «Нет новых данных уже N мин» | Deye Cloud has no fresh reading from the station | Check the house internet and the Wi-Fi logger on the inverter. If the message also says «Облако Deye тоже не отвечает», the problem is on Deye's side: wait. |
-| «Данные снова поступают» | Fresh data again | Nothing. |
-| «Сбой: облако Deye не отвечает» | Two cron runs in a row could not reach Deye (5xx, timeout) | Usually temporary. If it lasts hours, check [Deye's developer portal](https://developer.deyecloud.com) for announcements. |
-| «Сбой: Deye отклонил вход» | Deye refused the login (password changed, app secret revoked). Collection is **paused** so Deye does not lock the account | Fix the value in `.env`, then follow [If Deye rejects the login](#if-deye-rejects-the-login). |
-| «Использовано N% месячного лимита вызовов Deye» | More than 80 % of the 100,000 calls/month | See the "Deye calls" query below. Normal use is ~17,500/month; something is calling too often. |
-| «Сбой: не удалось записать данные в базу D1» | D1 refused a write (at most one message per hour) | Look at the [Cloudflare status page](https://www.cloudflarestatus.com) and the Worker logs (`npx wrangler tail solar-monitor`). |
-| «Вход в Deye снова работает», «Deye снова работает», «Запись в базу D1 снова работает» | Recovery | Nothing. |
-| «Внимание: баланс батареи не сходится» (in `/today` and the summary) | Battery % at midnight plus today's charged − discharged does not land near the % now, even allowing for losses | Nothing urgent: the inverter's counters may be off for that day. If it repeats, compare with the Deye app. |
-| «Пропуски в замерах, не учтены» (in `/today`) | Readings were missing for more than 15 minutes; the grid estimate leaves that time out | Nothing; it explains why «Из сети» may be low. |
+| «🪫 Заряд батареи N%, ниже порога 30%. ⏳ Хватит примерно на …» | Battery is low; a reminder comes every hour while it lasts. The time is to the 20 % reserve at the current load | Turn off heavy loads (boiler, heater, oven). Check `/status`: "хватит примерно на …" is the time left down to the 20 % reserve at the current load. |
+| «✅ Заряд батареи восстановился» | Back at 35 % or more | Nothing. |
+| «⚡ Сеть пропала. 🔋 N%, хватит примерно на …» | The inverter's grid relay opened: power cut, or the grid breaker is off | Check whether it is a general outage. The house runs on battery and sun; watch the battery alert. |
+| «✅ Сеть вернулась. Её не было … 🔋 Батарея: N%» | Grid is back | Nothing; the outage length and the battery level are in the message. |
+| «📡 Нет новых данных уже N мин» | Deye Cloud has no fresh reading from the station | Check the house internet and the Wi-Fi logger on the inverter. If the message also says «Облако Deye тоже не отвечает», the problem is on Deye's side: wait. |
+| «✅ Данные снова поступают» | Fresh data again | Nothing. |
+| «⛔ Сбой: облако Deye не отвечает» | Two cron runs in a row could not reach Deye (5xx, timeout) | Usually temporary. If it lasts hours, check [Deye's developer portal](https://developer.deyecloud.com) for announcements. |
+| «⛔ Сбой: Deye отклонил вход» | Deye refused the login (password changed, app secret revoked). Collection is **paused** so Deye does not lock the account | Fix the value in `.env`, then follow [If Deye rejects the login](#if-deye-rejects-the-login). |
+| «⚠️ Использовано N% месячного лимита вызовов Deye» | More than 80 % of the 100,000 calls/month | See the "Deye calls" query below. Normal use is ~17,500/month; something is calling too often. |
+| «⛔ Сбой: не удалось записать данные в базу D1» | D1 refused a write (at most one message per hour) | Look at the [Cloudflare status page](https://www.cloudflarestatus.com) and the Worker logs (`npx wrangler tail solar-monitor`). |
+| «✅ Вход в Deye снова работает», «✅ Deye снова работает», «✅ Запись в базу D1 снова работает» | Recovery | Nothing. |
+| «⚠️ Цифры батареи не сходятся» (in `/today` and the summary; details under «Батарея») | Battery % at midnight plus today's charged − discharged does not land near the % now, even allowing for losses | Nothing urgent: the inverter's counters may be off for that day. If it repeats, compare with the Deye app. |
+| «⚠️ Пропуски в замерах, не учтены» (in `/today`) | Readings were missing for more than 15 minutes; the grid estimate leaves that time out | Nothing; it explains why «Из сети» may be low. |
 | «Запрос доступа: Имя (@username), id …» | Someone opened one of your invite links | «Разрешить» if you know this person, otherwise «Отклонить». Check the full list any time with `/members`. |
 | UptimeRobot e-mail "solar-monitor is DOWN" | `/health` answered 503: no successful collection for 15 minutes, or the Worker is unreachable | Send `/ping` to the bot. Then `npx wrangler tail solar-monitor` to see the cron runs. |
 
@@ -168,9 +169,9 @@ The project was developed together with [Claude Code](https://claude.com/claude-
 ## Tests
 
 ```bash
-cd worker && npm test          # 136 Vitest tests in local workerd, fake fetch, local D1
+cd worker && npm test          # 151 Vitest tests in local workerd, fake fetch, local D1
 cd worker && npm run typecheck
-pytest                         # 118 tests of the Python reference version
+pytest                         # 119 tests of the Python reference version
 ```
 
 No test touches the network. Fixtures are redacted real API responses.

@@ -18,9 +18,9 @@ describe("buildDashboard", () => {
     const d = buildDashboard(r, [], [], settings, T + 120);
     const status = formatStatus(new Snapshot(r, T + 120, "Europe/Kyiv"), { reservePercent: 20 });
     expect(d.soc).toBe(52);
-    expect(status).toContain("Батарея: 52%, разряжается 816 Вт");
+    expect(status).toContain("🔋 Батарея: 52%, разряжается 816 Вт");
     expect(d.flow).toBe("Разряд 816 Вт");
-    expect(status).toContain("Хватит примерно на 4 ч 04 мин");
+    expect(status).toContain("хватит примерно на 4 ч 04 мин");
     expect(d.runtime).toBe("хватит примерно на 4 ч 04 мин");
     expect(d.load).toBe("704 Вт");
     expect(d.grid).toEqual({ on: false, text: "нет" });

@@ -85,7 +85,7 @@ export async function notify(
   const fetchError = status.kind === "deye_failed" ? status.error : null;
   const outgoing: Outgoing[] = [
     ...failureAlerts(status, states, now, s.alerts, quota, minuteOfHour),
-    ...dataAlerts(snap, states, s.alerts, fetchError),
+    ...dataAlerts(snap, states, s.alerts, fetchError, { reservePercent: s.reservePercent, capacityOverrideKwh: s.capacityOverrideKwh }),
   ];
 
   const day = summaryDue(states, now, s);
@@ -100,7 +100,7 @@ export async function notify(
     const energy = await loadDayEnergy(db, snap, midnight, s.capacityOverrideKwh); // null on error: old counters
     outgoing.push({
       key: "daily_summary",
-      text: `Сводка за день\n\n${formatToday(snap, stats, energy)}\n\nСейчас:\n${formatStatus(snap, { reservePercent: s.reservePercent, capacityOverrideKwh: s.capacityOverrideKwh, staleMinutes: s.alerts.staleMinutes })}`,
+      text: `📋 Сводка за день\n\n${formatToday(snap, stats, energy)}\n\nСейчас:\n${formatStatus(snap, { reservePercent: s.reservePercent, capacityOverrideKwh: s.capacityOverrideKwh, staleMinutes: s.alerts.staleMinutes })}`,
       state: { active: false, since: null, lastSent: now, detail: day },
     });
   }

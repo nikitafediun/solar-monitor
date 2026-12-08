@@ -1,5 +1,6 @@
 /** D1 access: readings, small key/value cache, API call counter, retention. */
 import type { CachedToken, TokenStore } from "./deye";
+import type { ChartRow } from "./chart";
 import type { EnergyPoint } from "./energy";
 import type { ReadingRow } from "./parse";
 import type { DayStats, Reading } from "./status";
@@ -124,6 +125,19 @@ export async function dayEnergyPoints(db: D1Database, fromTs: number): Promise<E
     )
     .bind(fromTs)
     .all<EnergyPoint>();
+  return results;
+}
+
+/** Readings for the «График» button since `fromTs`, in measurement order (24 h = ~290 rows). */
+export async function chartRows(db: D1Database, fromTs: number): Promise<ChartRow[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT COALESCE(device_time, station_time, fetched_at) AS t, COALESCE(battery_soc, inv_soc) AS soc, " +
+        "COALESCE(grid_power, inv_grid_power) AS gridW, COALESCE(battery_power, inv_battery_power) AS batteryW, " +
+        "charge_power AS chargeW, grid_relay AS relay FROM readings WHERE fetched_at >= ? ORDER BY t, id",
+    )
+    .bind(fromTs)
+    .all<ChartRow>();
   return results;
 }
 

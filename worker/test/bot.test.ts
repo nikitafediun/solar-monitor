@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { handleUpdate, keyboard, secretMatches, sparkline } from "../src/bot";
+import { handleUpdate, keyboard, secretMatches } from "../src/bot";
 import { buildReading } from "../src/parse";
 import { loadSettings } from "../src/settings";
 import { insertReadingStatement } from "../src/store";
@@ -65,10 +65,12 @@ describe("commands and buttons", () => {
     const { c, sent } = await ctx();
     await handleUpdate(msg("/today", 1), c);
     await handleUpdate(msg("/ping@ExampleSolarBot", 2), c);
-    expect(sent()[0]!.text).toContain("Потребление дома: 4,8 кВт·ч");
+    expect(sent()[0]!.text).toContain("🏠 Дом: 4,8 кВт·ч");
     // one evening reading: the lifetime counters start there, and the text says so
-    expect(sent()[0]!.text).toMatch(/Батарея: заряжено 0,0 кВт·ч, отдано 0,0 кВт·ч\n {2}\(по общим счётчикам инвертора с \d\d:\d\d: замера около полуночи нет\)/);
-    expect(sent()[0]!.text).toContain("Из сети: нет данных (мало замеров)");
+    expect(sent()[0]!.text).toContain("   заряжено 0,0 · отдано 0,0 кВт·ч ✅ сходится");
+    expect(sent()[0]!.text).toMatch(/⚠️ Счёт с \d\d:\d\d: замера около полуночи нет/);
+    expect(sent()[0]!.text).toContain("🔌 Из сети: нет данных");
+    expect(sent()[0]!.parse_mode).toBeUndefined();
     expect(sent()[1]!.text).toContain("Бот на связи");
   });
 
@@ -77,8 +79,11 @@ describe("commands and buttons", () => {
     const press = (data: string, id: number) => ({ update_id: id, callback_query: { id: `cb${id}`, data, from: { id: OWNER }, message: { chat: { id: OWNER } } } });
     await handleUpdate(press("battery", 1), c);
     await handleUpdate(press("chart", 2), c);
-    expect(sent()[0]!.text).toContain("Порог алерта: 30%, резерв в оценке: 20%");
-    expect(sent()[1]!.text).toContain("Заряд батареи за 24 ч");
+    expect(sent()[0]!.text).toContain("⏳ До резерва 20%: примерно 4 ч 04 мин (при неизменной нагрузке)");
+    expect(sent()[0]!.text).toContain("⚙️ Алерт, если заряд ниже 30%");
+    expect(sent()[1]!.text).toContain("📈 Заряд батареи за 24 ч");
+    expect(sent()[1]!.text).toContain("<pre>");
+    expect(sent()[1]!.parse_mode).toBe("HTML");
     expect(f.paths().filter((p) => p.endsWith("answerCallbackQuery"))).toHaveLength(2);
   });
 
@@ -96,8 +101,3 @@ describe("commands and buttons", () => {
   });
 });
 
-describe("sparkline", () => {
-  it("one character per hour, dots for gaps", () => {
-    expect(sparkline([{ hour: 10, soc: 0 }, { hour: 12, soc: 100 }, { hour: 13, soc: 50 }], 10, 4)).toBe("▁·█▅");
-  });
-});

@@ -133,3 +133,14 @@ Stage 0 setup:
 - No extra Deye calls: both counters already come in every `device/latest` answer. The generator and `GenDailyRunTime` are unchanged (owner's decision).
 - Any error while loading these figures falls back to the previous text, so `/today` and the summary always answer.
 
+## 2026-12-09: Bot texts reworked
+
+- Owner's request: the answers read as one block with long brackets. Samples of every answer were made from real readings and agreed with the owner line by line before any code changed.
+- One emoji per section (☀️ sun, 🔋 battery, 🔌 grid, 🏠 house, ℹ️ data time) and ⚠️ only for something that needs attention, so a normal day has no warnings.
+- `/status`: sun shows "now" and "today" in one line; the runtime keeps "при неизменной нагрузке" (owner: the estimate holds only at the current load). The grid line says what the number is: "инвертор берёт N" (the house is fed past the inverter), with "(заряжает батарею)" when it does. "Break"/"Pull-in" moved to the battery button with a plain meaning.
+- `/today`: "≈" marks the grid estimate, and the line under it says it is only what the inverter took, not the whole house (owner chose this wording over a footnote). Our own min/max and PV peak sit in the battery and sun lines. `GenDailyRunTime` moved to the battery button, unchanged.
+- «Батарея»: stored kWh instead of the runtime formula, today's balance in detail, technical values spelled out.
+- «График»: bars scaled from the day's lowest to highest hour (a 0-100 scale made 59-96 % look flat), hour labels, and when the grid was gone and when it charged the battery. Bars and labels go into `<pre>`, so this one message is sent with `parse_mode: HTML` and its text is escaped. A rendered image was not used: Workers cannot draw one without an outside service or a new dependency.
+- Alerts: the same texts with an emoji in front; grid lost and battery low now say how long the battery lasts; grid back gives the battery %. When and to whom alerts go is unchanged. The dashboard is unchanged.
+- The Python reference has the same `/status`, `/today` and alert texts; it never had the battery and chart buttons.
+

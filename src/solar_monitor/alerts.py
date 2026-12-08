@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .status import Snapshot, fmt_duration
+from .status import Snapshot, drain_hours, fmt_duration
 from .storage import Storage
 
 BATTERY_LOW = "battery_low"
@@ -35,9 +35,16 @@ class AlertSettings:
 
 
 class AlertEngine:
-    def __init__(self, storage: Storage, settings: AlertSettings) -> None:
+    def __init__(self, storage: Storage, settings: AlertSettings, *, reserve_percent: float = 20.0,
+                 capacity_kwh: float | None = None) -> None:
         self.storage = storage
         self.settings = settings
+        self.reserve_percent = reserve_percent    # for "хватит примерно на ..." in the battery and grid alerts
+        self.capacity_kwh = capacity_kwh
+
+    def _runtime_note(self, snap: Snapshot, prefix: str) -> str:
+        hours = drain_hours(snap, self.reserve_percent, self.capacity_kwh)
+        return "" if hours is None else f"{prefix}{fmt_duration(hours * 3600)} (при неизменной нагрузке)"
 
     def evaluate(self, snap: Snapshot, *, fetch_error: str | None = None) -> list[str]:
         """Return the messages to send now and update the stored state."""
@@ -71,14 +78,14 @@ class AlertEngine:
                 return []
             since = row["since"] if active else now - age
             self.storage.set_alert_state(STALE_DATA, active=True, since=since, last_sent=now)
-            text = (f"Нет новых данных уже {fmt_duration(age)}. "
+            text = (f"{'Напоминание: нет' if active else 'Нет'} новых данных уже {fmt_duration(age)}. "
                     f"Возможно, на станции нет интернета (или выключен логгер).")
             if fetch_error:
                 text += f"\nОблако Deye тоже не отвечает: {fetch_error}"
-            return [("Напоминание: " if active else "") + text]
+            return [f"📡 {text}"]
         if active:
             self.storage.set_alert_state(STALE_DATA, active=False, since=None, last_sent=now)
-            return [f"Данные снова поступают (перерыв около {fmt_duration(now - row['since'])})."]
+            return [f"✅ Данные снова поступают (перерыв около {fmt_duration(now - row['since'])})."]
         return []
 
     def _battery(self, snap: Snapshot) -> list[str]:
@@ -94,10 +101,11 @@ class AlertEngine:
             since = row["since"] if active else now
             self.storage.set_alert_state(BATTERY_LOW, active=True, since=since, last_sent=now, detail=f"{soc:.0f}")
             prefix = "Напоминание: заряд" if active else "Заряд"
-            return [f"{prefix} батареи {soc:.0f}%, ниже порога {s.battery_low_percent:.0f}%."]
+            return [f"🪫 {prefix} батареи {soc:.0f}%, ниже порога {s.battery_low_percent:.0f}%."
+                    + self._runtime_note(snap, "\n⏳ Хватит примерно на ")]
         if active and soc >= s.battery_low_percent + s.battery_recover_margin:
             self.storage.set_alert_state(BATTERY_LOW, active=False, since=None, last_sent=now)
-            return [f"Заряд батареи восстановился: {soc:.0f}%."]
+            return [f"✅ Заряд батареи восстановился: {soc:.0f}%."]
         return []
 
     def _grid(self, snap: Snapshot) -> list[str]:
@@ -112,11 +120,16 @@ class AlertEngine:
         was_off = bool(row["active"])
         if not grid_on and not was_off:
             self.storage.set_alert_state(GRID_OFF, active=True, since=now, last_sent=now, detail=snap.grid_relay)
-            return [f"Сеть пропала (вход GRID, реле: {snap.grid_relay}). Дом работает от батареи/солнца."]
+            text = "⚡ Сеть пропала. Дом работает от батареи и солнца."
+            if snap.battery_soc is not None:
+                text += f"\n🔋 {snap.battery_soc:.0f}%" + self._runtime_note(snap, ", хватит примерно на ")
+            return [text]
         if grid_on and was_off:
             self.storage.set_alert_state(GRID_OFF, active=False, since=None, last_sent=now, detail=snap.grid_relay)
-            text = f"Сеть вернулась (вход GRID, реле: {snap.grid_relay})."
+            text = "✅ Сеть вернулась."
             if row["since"]:
-                text += f" Её не было около {fmt_duration(now - row['since'])}."
+                text += f" Её не было {fmt_duration(now - row['since'])}."
+            if snap.battery_soc is not None:
+                text += f"\n🔋 Батарея: {snap.battery_soc:.0f}%"
             return [text]
         return []

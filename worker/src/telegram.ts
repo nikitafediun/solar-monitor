@@ -58,7 +58,13 @@ export class Telegram {
     return data.result;
   }
 
-  async sendMessage(chatId: number, text: string, keyboard?: InlineKeyboard): Promise<void> {
-    await this.call("sendMessage", { chat_id: chatId, text, ...(keyboard ? { reply_markup: keyboard } : {}) });
+  /** `html`: the text is Telegram HTML (already escaped by the caller). */
+  async sendMessage(chatId: number, text: string, keyboard?: InlineKeyboard, html = false): Promise<void> {
+    await this.call("sendMessage", {
+      chat_id: chatId,
+      text,
+      ...(html ? { parse_mode: "HTML" } : {}),
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
   }
 }

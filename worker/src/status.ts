@@ -253,44 +253,63 @@ export function fmtAge(s: Snapshot): string {
   return `Данные от ${stamp} (${fmtDuration(s.ageSeconds ?? 0)} назад)`;
 }
 
+/** Inverter draw from the grid above this, while the battery charges, counts as "charging from the grid". */
+export const GRID_CHARGE_W = 500;
+
+const MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+/** "9 декабря" in the house's time zone. */
+export function fmtDate(ts: number, timeZone: string): string {
+  const [, month, day] = zoned(ts, timeZone).day.split("-");
+  return `${Number(day)} ${MONTHS[Number(month) - 1]}`;
+}
+
+/** Whole percent; halves round up, the same as Python's helper. */
+const pct = (v: number): string => `${Math.round(v)}%`;
+
 export function gridLine(s: Snapshot): string {
   const state = s.gridOn;
-  if (state === null) return "Сеть (вход GRID): нет данных";
-  if (!state) return `Сеть (вход GRID): нет (реле: ${s.gridRelay})`;
-  return `Сеть (вход GRID): есть, ${fmtW(s.gridPower)} (реле: ${s.gridRelay})`;
+  if (state === null) return "🔌 Сеть: нет данных";
+  if (!state) return "🔌 Сеть: ❌ нет (инвертор отключён от сети)";
+  const grid = s.gridPower;
+  if (grid === null) return "🔌 Сеть: ✅ есть";
+  const flow = s.batteryFlow;
+  const charging = flow?.kind === "charge" && grid > GRID_CHARGE_W;
+  return `🔌 Сеть: ✅ есть, инвертор берёт ${fmtW(grid)}${charging ? " (заряжает батарею)" : ""}`;
 }
 
 export interface StatusOptions {
   reservePercent: number;
   capacityOverrideKwh?: number | null;
   staleMinutes?: number;
+  batteryLowPercent?: number;
 }
 
-export function batteryLines(s: Snapshot, o: StatusOptions): string[] {
+export function batteryHead(s: Snapshot): string {
   const soc = s.batterySoc;
   const flow = s.batteryFlow;
-  let head = `Батарея: ${soc === null ? "нет данных" : `${soc.toFixed(0)}%`}`;
+  let head = `🔋 Батарея: ${soc === null ? "нет данных" : pct(soc)}`;
   if (flow) {
     head += { discharge: `, разряжается ${fmtW(flow.watts)}`, charge: `, заряжается ${fmtW(flow.watts)}`, idle: ", без нагрузки" }[flow.kind];
   }
-  const lines = [head];
+  return head;
+}
+
+/** Hours to the reserve while the battery drains, else null (charging, idle, standby or no data). */
+export function drainHours(s: Snapshot, o: StatusOptions): number | null {
+  if (s.batteryFlow?.kind === "charge") return null;
   const est = estimateBattery(s, o.reservePercent, o.capacityOverrideKwh);
-  if (est === null) {
-    lines.push("  Оценку времени не посчитать: не хватает данных");
-  } else if (flow?.kind === "charge") {
-    lines.push("  Батарея заряжается, время разряда не считается");
-  } else if (est.standby) {
-    lines.push("  Батарея почти не расходуется, время разряда не считается");
-  } else if (est.pvCoversLoad || est.hours === null) {
-    lines.push(idleText(s, "  "));
-  } else {
-    lines.push(`  Хватит примерно на ${fmtDuration(est.hours * 3600)}`);
-    lines.push(
-      `  (примерно: (${est.soc.toFixed(0)}% − ${est.reserve.toFixed(0)}% резерв) × ${dec(est.capacityKwh)} кВт·ч` +
-        ` [${est.capacitySource}] ÷ ${dec(est.drainKw, 2)} кВт (${est.drainSource}); при неизменной нагрузке)`,
-    );
-  }
-  return lines;
+  return est && !est.standby && !est.pvCoversLoad && est.hours !== null ? est.hours : null;
+}
+
+/** The "time left" line of /battery. */
+export function runtimeLine(s: Snapshot, o: StatusOptions): string {
+  const est = estimateBattery(s, o.reservePercent, o.capacityOverrideKwh);
+  if (s.batteryFlow?.kind === "charge") return "⏳ Заряжается, время разряда не считается";
+  if (est === null) return "⏳ Время не посчитать: не хватает данных";
+  if (est.standby) return "⏳ Почти не расходуется, время разряда не считается";
+  if (est.pvCoversLoad || est.hours === null) return `⏳ ${idleText(s)}`;
+  return `⏳ До резерва ${pct(o.reservePercent)}: примерно ${fmtDuration(est.hours * 3600)} (при неизменной нагрузке)`;
 }
 
 /** Why the battery is not draining, for the bot and the dashboard. */
@@ -301,22 +320,28 @@ export function idleText(s: Snapshot, indent = ""): string {
 }
 
 export function loadLine(s: Snapshot): string {
-  if (s.loadHiddenByGrid) return "Потребление дома: не видно, пока есть сеть (инвертор видит дом только при отключении света)";
-  return `Потребление дома: ${fmtW(s.loadPower)}`;
+  if (s.loadHiddenByGrid) return "🏠 Дом: не видно, пока есть сеть";
+  return `🏠 Дом: ${fmtW(s.loadPower)}`;
 }
 
 export function formatStatus(s: Snapshot, o: StatusOptions): string {
   if (!s.hasData) return "Данных пока нет. Сборщик ещё не получил ни одного показания.";
-  const lines = [`Солнце: ${fmtW(s.pvPower)}`, loadLine(s), ...batteryLines(s, o), gridLine(s)];
-  if (s.generatorRunning) {
-    lines.push(`Генератор: работает, ${dec(s.r?.gen_voltage ?? 0, 0)} В, ${dec(s.r?.gen_frequency ?? 0)} Гц`);
+  const lines = [`☀️ Солнце: сейчас ${fmtW(s.pvPower)}, за сегодня ${fmtKwh(s.r?.pv_today_kwh)}`, loadLine(s), batteryHead(s)];
+  const hours = drainHours(s, o);
+  if (hours !== null) {
+    lines.push(`   ⏳ хватит примерно на ${fmtDuration(hours * 3600)} (до резерва ${pct(o.reservePercent)}, при неизменной нагрузке)`);
+  } else if (estimateBattery(s, o.reservePercent, o.capacityOverrideKwh) === null && s.batteryFlow?.kind !== "charge") {
+    lines.push("   ⏳ время не посчитать: не хватает данных");
   }
-  lines.push(`Солнце за сегодня: ${fmtKwh(s.r?.pv_today_kwh)}`);
-  lines.push(fmtAge(s));
+  lines.push(gridLine(s));
+  if (s.generatorRunning) {
+    lines.push(`🔧 Генератор: работает, ${dec(s.r?.gen_voltage ?? 0, 0)} В, ${dec(s.r?.gen_frequency ?? 0)} Гц`);
+  }
   const age = s.ageSeconds;
   if (age !== null && age > (o.staleMinutes ?? 20) * 60) {
-    lines.push("Внимание: данные устарели. Возможно, на станции нет интернета.");
+    lines.push("⚠️ Данные устарели. Возможно, на станции нет интернета.");
   }
+  lines.push(`ℹ️ ${fmtAge(s)}`);
   return lines.join("\n");
 }
 
@@ -334,74 +359,103 @@ function gapList(gaps: DayEnergy["gaps"], timeZone: string): string {
   return shown.join(", ") + (gaps.length > 3 ? ` и ещё ${gaps.length - 3}` : "");
 }
 
-/** Grid and battery lines of /today from our own readings (energy.ts). */
-export function energyLines(s: Snapshot, e: DayEnergy): string[] {
-  const r = s.r!;
+/** Today's charged/discharged, if our own figures have them. */
+const hasCounters = (e: DayEnergy | null | undefined): e is DayEnergy =>
+  Boolean(e && e.charged !== null && e.discharged !== null && e.baselineAt !== null);
+
+/** ⚠️ lines about today's figures: late start, gaps, a balance that does not add up, fallbacks. */
+export function energyWarnings(s: Snapshot, e: DayEnergy | null | undefined): string[] {
   const tz = s.timeZone;
-  const lines: string[] = [];
-  if (e.gridIn !== null) {
-    lines.push(`Из сети: ≈${fmtKwh(e.gridIn)}, в сеть: ${fmtKwh(r.grid_out_today_kwh)}`);
-    lines.push("  (из сети: примерно, по мощности сети между замерами; только то, что взял инвертор, а не весь дом)");
-    if (!e.gridFromMidnight && e.gridFrom !== null) lines.push(`  Сеть считается с ${zoned(e.gridFrom, tz).hm}: раньше замеров нет`);
-  } else {
-    lines.push(`Из сети: нет данных (мало замеров), в сеть: ${fmtKwh(r.grid_out_today_kwh)}`);
+  const out: string[] = [];
+  if (!hasCounters(e)) {
+    out.push("⚠️ Заряд и отдача из дневных счётчиков инвертора: зарядку от сети они не видят");
+  } else if (!e.baselineAtMidnight) {
+    out.push(`⚠️ Счёт с ${zoned(e.baselineAt!, tz).hm}: замера около полуночи нет`);
+  } else if (e.gridFrom !== null && !e.gridFromMidnight) {
+    out.push(`⚠️ Сеть считается с ${zoned(e.gridFrom, tz).hm}: замера около полуночи нет`);
   }
-  if (e.gaps.length) lines.push(`  Пропуски в замерах, не учтены: ${gapList(e.gaps, tz)}`);
-
-  if (e.charged !== null && e.discharged !== null && e.baselineAt !== null) {
-    lines.push(`Батарея: заряжено ${fmtKwh(e.charged)}, отдано ${fmtKwh(e.discharged)}`);
-    if (!e.baselineAtMidnight) {
-      lines.push(`  (по общим счётчикам инвертора с ${zoned(e.baselineAt, tz).hm}: замера около полуночи нет)`);
-    }
-  } else {
-    lines.push(`Батарея: заряжено ${fmtKwh(r.battery_in_today_kwh)}, отдано ${fmtKwh(r.battery_out_today_kwh)}`);
-    lines.push("  (дневные счётчики инвертора: зарядку от сети они не видят)");
+  if (e?.gaps.length) out.push(`⚠️ Пропуски в замерах, не учтены: ${gapList(e.gaps, tz)}`);
+  const b = e?.balance;
+  if (b && !b.ok) {
+    out.push(`⚠️ Цифры батареи не сходятся: ${pct(b.socStart)} → ${pct(b.socEnd)}, а по счётчикам должно быть ≈${pct(b.expected)}`);
   }
-
-  const b = e.balance;
-  if (b) {
-    const pct = (v: number) => `${Math.round(v)}%`;
-    const path = `${pct(b.socStart)} → ${pct(b.socEnd)}`;
-    lines.push(
-      b.ok
-        ? `Баланс батареи сходится: ${path}, по счётчикам ≈${pct(b.expected)} (допуск ±${pct(b.tolerance)} на потери)`
-        : `Внимание: баланс батареи не сходится: ${path}, а по счётчикам должно быть ≈${pct(b.expected)} ` +
-            `(допуск ±${pct(b.tolerance)}). Цифры «заряжено/отдано» могут быть неточными.`,
-    );
-  }
-  return lines;
+  return out;
 }
 
-/** `energy` omitted (or null after an error): the inverter's daily counters, as before. */
+/** `energy` null or missing (an error, or no figures yet): the inverter's daily counters, with a warning. */
 export function formatToday(s: Snapshot, stats: DayStats | null, energy?: DayEnergy | null): string {
   const r = s.r;
   if (!r || r.device_time === null) return "Данных инвертора пока нет.";
+  const tz = s.timeZone;
+  const withStats = Boolean(stats && stats.n && stats.socMin !== null && stats.socMax !== null);
+  const peak = withStats && stats!.pvPeak !== null ? ` (пик ${fmtW(stats!.pvPeak)})` : "";
+  const soc = s.batterySoc;
+  const range = withStats ? ` (за день ${stats!.socMin!.toFixed(0)}–${stats!.socMax!.toFixed(0)}%)` : "";
+
+  const counters = hasCounters(energy);
+  const charged = counters ? energy.charged : r.battery_in_today_kwh;
+  const discharged = counters ? energy.discharged : r.battery_out_today_kwh;
+  const ok = counters && energy.balance?.ok ? " ✅ сходится" : "";
+  const kwh = (v: number | null | undefined) => (v === null || v === undefined ? "?" : dec(v));
+  const gridIn = energy?.gridIn ?? null;
+  const out = `в сеть: ${kwh(r.grid_out_today_kwh)}`;
+
   const lines = [
-    "Сегодня (счётчики инвертора):",
-    `Солнце: ${fmtKwh(r.pv_today_kwh)}`,
-    `Потребление дома: ${fmtKwh(r.load_today_kwh)} (инвертор считает его только во время отключений света)`,
+    `📅 Сегодня, ${fmtDate(s.now, tz)}`,
+    "",
+    `☀️ Солнце: ${fmtKwh(r.pv_today_kwh)}${peak}`,
+    `🔋 Батарея: ${soc === null ? "нет данных" : `сейчас ${pct(soc)}`}${range}`,
+    `   заряжено ${kwh(charged)} · отдано ${kwh(discharged)} кВт·ч${ok}`,
+    ...(gridIn === null
+      ? [`🔌 Из сети: нет данных · ${out}`]
+      : [`🔌 Из сети: ≈${dec(gridIn)} кВт·ч · ${out}`, "   Это только то, что взял инвертор, а не весь дом"]),
+    `🏠 Дом: ${fmtKwh(r.load_today_kwh)} (видно только при отключениях)`,
   ];
-  if (energy) {
-    lines.push(...energyLines(s, energy));
+  if (s.generatorSeen) lines.push(`🔧 Генератор: ${fmtKwh(r.gen_today_kwh)}`);
+  lines.push("");
+  lines.push(...energyWarnings(s, energy));
+  if (zoned(r.device_time, tz).day < zoned(s.now, tz).day) {
+    lines.push(`⚠️ Последние данные инвертора за ${zoned(r.device_time, tz).dm}, счётчики могут относиться ко вчерашнему дню`);
+  }
+  lines.push(`ℹ️ ${fmtAge(s)}`);
+  return lines.join("\n");
+}
+
+const RELAY_TEXT: Record<string, string> = { break: "разомкнуто, сети нет", "pull-in": "замкнуто, сеть подключена" };
+
+/** The «Батарея» button: state, time left, today's energy and the technical values. */
+export function formatBattery(s: Snapshot, o: StatusOptions, energy?: DayEnergy | null): string {
+  if (!s.hasData) return "Данных пока нет.";
+  const r = s.r!;
+  const lines = [batteryHead(s), runtimeLine(s, o), ""];
+  const cap = batteryCapacityKwh(s, o.capacityOverrideKwh);
+  const soc = s.batterySoc;
+  if (cap && soc !== null) lines.push(`Запас сейчас: ≈${dec((soc / 100) * cap[0])} кВт·ч из ${dec(cap[0])}`);
+  if (hasCounters(energy)) {
+    lines.push(`За сегодня: заряжено ${dec(energy.charged!)} · отдано ${dec(energy.discharged!)} кВт·ч`);
+    const b = energy.balance;
+    if (b) {
+      const path = `${pct(b.socStart)} → ${pct(b.socEnd)}, по счётчикам ≈${pct(b.expected)} (допуск ±${pct(b.tolerance)})`;
+      lines.push(b.ok ? `   ✅ сходится: ${path}` : `   ⚠️ не сходится: ${path}`);
+    }
   } else {
-    lines.push(
-      `Из сети: ${fmtKwh(r.grid_in_today_kwh)}, в сеть: ${fmtKwh(r.grid_out_today_kwh)}`,
-      `Батарея: заряжено ${fmtKwh(r.battery_in_today_kwh)}, отдано ${fmtKwh(r.battery_out_today_kwh)}`,
-    );
+    lines.push(`За сегодня: заряжено ${fmtKwh(r.battery_in_today_kwh)} · отдано ${fmtKwh(r.battery_out_today_kwh)} (дневные счётчики инвертора)`);
   }
-  if (s.generatorSeen) lines.push(`Генератор: ${fmtKwh(r.gen_today_kwh)}`);
-  if (r.gen_runtime_today_h) {
-    lines.push(`Счётчик инвертора GenDailyRunTime: ${dec(r.gen_runtime_today_h)} ч (значение неясно, не обязательно работа генератора)`);
+  lines.push("");
+  lines.push(`⚙️ Напряжение батареи: ${r.battery_voltage === null ? "нет данных" : `${dec(r.battery_voltage)} В`}`);
+  if (o.capacityOverrideKwh) {
+    lines.push(`⚙️ Ёмкость: ${dec(o.capacityOverrideKwh)} кВт·ч (задана в настройках)`);
+  } else {
+    const ah = r.battery_rated_ah;
+    lines.push(`⚙️ Ёмкость: ${ah === null ? "нет данных" : `${ah.toFixed(0)} А·ч`}${cap ? ` (≈${dec(cap[0])} кВт·ч)` : ""}`);
   }
-  if (stats && stats.n && stats.socMin !== null && stats.socMax !== null) {
-    lines.push(
-      `По нашим замерам (${stats.n} шт.): заряд батареи от ${stats.socMin.toFixed(0)}% до ${stats.socMax.toFixed(0)}%, ` +
-        `пик солнца ${fmtW(stats.pvPeak)}`,
-    );
+  if (o.batteryLowPercent !== undefined) lines.push(`⚙️ Алерт, если заряд ниже ${pct(o.batteryLowPercent)}`);
+  const relay = s.gridRelay?.trim();
+  if (relay) {
+    const meaning = RELAY_TEXT[relay.toLowerCase()] ?? (s.gridOn ? "сеть подключена" : "");
+    lines.push(`⚙️ Реле сети: ${relay}${meaning ? ` (${meaning})` : ""}`);
   }
-  if (zoned(r.device_time, s.timeZone).day < zoned(s.now, s.timeZone).day) {
-    lines.push(`Внимание: последние данные инвертора за ${zoned(r.device_time, s.timeZone).dm}, счётчики могут относиться ко вчерашнему дню.`);
-  }
-  lines.push(fmtAge(s));
+  if (r.gen_runtime_today_h !== null) lines.push(`⚙️ GenDailyRunTime: ${dec(r.gen_runtime_today_h)} ч (значение неясно)`);
+  lines.push(`ℹ️ ${fmtAge(s)}`);
   return lines.join("\n");
 }

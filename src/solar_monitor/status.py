@@ -249,48 +249,59 @@ def fmt_age(snap: Snapshot) -> str:
     return f"Данные от {stamp} ({fmt_duration(snap.age_seconds or 0)} назад)"
 
 
+# Inverter draw from the grid above this, while the battery charges, counts as "charging from the grid".
+GRID_CHARGE_W = 500
+
+MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+          "ноября", "декабря")
+
+
+def fmt_date(ts: float) -> str:
+    """'9 декабря' in local time."""
+    d = datetime.fromtimestamp(ts)
+    return f"{d.day} {MONTHS[d.month - 1]}"
+
+
+def _pct(value: float) -> str:
+    """Whole percent, halves rounded up (as Math.round in the Worker)."""
+    return f"{math.floor(value + 0.5)}%"
+
+
 def grid_line(snap: Snapshot) -> str:
     state = snap.grid_on
-    relay = snap.grid_relay
     if state is None:
-        return "Сеть (вход GRID): нет данных"
+        return "🔌 Сеть: нет данных"
     if state is False:
-        return f"Сеть (вход GRID): нет (реле: {relay})"
-    return f"Сеть (вход GRID): есть, {fmt_w(snap.grid_power)} (реле: {relay})"
+        return "🔌 Сеть: ❌ нет (инвертор отключён от сети)"
+    grid = snap.grid_power
+    if grid is None:
+        return "🔌 Сеть: ✅ есть"
+    flow = snap.battery_flow
+    charging = flow is not None and flow[0] == "charge" and grid > GRID_CHARGE_W
+    return f"🔌 Сеть: ✅ есть, инвертор берёт {fmt_w(grid)}" + (" (заряжает батарею)" if charging else "")
 
 
-def battery_lines(snap: Snapshot, reserve_percent: float, capacity_override_kwh: float | None) -> list[str]:
+def battery_head(snap: Snapshot) -> str:
     soc = snap.battery_soc
     flow = snap.battery_flow
-    head = f"Батарея: {'нет данных' if soc is None else f'{soc:.0f}%'}"
+    head = f"🔋 Батарея: {'нет данных' if soc is None else _pct(soc)}"
     if flow is not None:
         kind, watts = flow
         head += {"discharge": f", разряжается {fmt_w(watts)}",
                  "charge": f", заряжается {fmt_w(watts)}",
                  "idle": ", без нагрузки"}[kind]
-    lines = [head]
+    return head
+
+
+def drain_hours(snap: Snapshot, reserve_percent: float, capacity_override_kwh: float | None = None) -> float | None:
+    """Hours to the reserve while the battery drains, else None (charging, idle, standby or no data)."""
+    flow = snap.battery_flow
+    if flow is not None and flow[0] == "charge":
+        return None
     est = estimate_battery(snap, reserve_percent, capacity_override_kwh)
-    if est is None:
-        lines.append("  Оценку времени не посчитать: не хватает данных")
-    elif flow is not None and flow[0] == "charge":
-        lines.append("  Батарея заряжается, время разряда не считается")
-    elif est.standby:
-        lines.append("  Батарея почти не расходуется, время разряда не считается")
-    elif est.pv_covers_load:
-        if (snap.pv_power or 0) > 0:
-            lines.append("  Солнце сейчас покрывает нагрузку, батарея не тратится")
-        elif snap.grid_on:
-            lines.append("  Дом питается от сети, батарея не тратится")
-        else:
-            lines.append("  Нагрузки нет, батарея не тратится")
-    else:
-        lines.append(f"  Хватит примерно на {fmt_duration(est.hours * 3600)}")
-        lines.append(
-            f"  (примерно: ({est.soc:.0f}% − {est.reserve:.0f}% резерв) × {_dec(est.capacity_kwh)} кВт·ч"
-            f" [{est.capacity_source}] ÷ {_dec(est.drain_kw, 2)} кВт ({est.drain_source});"
-            f" при неизменной нагрузке)"
-        )
-    return lines
+    if est is None or est.standby or est.pv_covers_load or est.hours is None:
+        return None
+    return est.hours
 
 
 def format_status(snap: Snapshot, *, reserve_percent: float, capacity_override_kwh: float | None = None,
@@ -298,29 +309,30 @@ def format_status(snap: Snapshot, *, reserve_percent: float, capacity_override_k
     if not snap.has_data:
         return "Данных пока нет. Сборщик ещё не получил ни одного показания."
     lines = [
-        f"Солнце: {fmt_w(snap.pv_power)}",
-        ("Потребление дома: не видно, пока есть сеть (инвертор видит дом только при отключении света)"
-         if snap.load_hidden_by_grid else f"Потребление дома: {fmt_w(snap.load_power)}"),
-        *battery_lines(snap, reserve_percent, capacity_override_kwh),
-        grid_line(snap),
+        f"☀️ Солнце: сейчас {fmt_w(snap.pv_power)}, за сегодня {fmt_kwh(snap.num('PVDailyPowerGenerationActive'))}",
+        "🏠 Дом: не видно, пока есть сеть" if snap.load_hidden_by_grid else f"🏠 Дом: {fmt_w(snap.load_power)}",
+        battery_head(snap),
     ]
+    hours = drain_hours(snap, reserve_percent, capacity_override_kwh)
+    flow = snap.battery_flow
+    if hours is not None:
+        lines.append(f"   ⏳ хватит примерно на {fmt_duration(hours * 3600)} "
+                     f"(до резерва {_pct(reserve_percent)}, при неизменной нагрузке)")
+    elif estimate_battery(snap, reserve_percent, capacity_override_kwh) is None \
+            and not (flow is not None and flow[0] == "charge"):
+        lines.append("   ⏳ время не посчитать: не хватает данных")
+    lines.append(grid_line(snap))
     if snap.generator_running:
-        lines.append(f"Генератор: работает, {_dec(snap.num('GenVoltage') or 0, 0)} В, "
+        lines.append(f"🔧 Генератор: работает, {_dec(snap.num('GenVoltage') or 0, 0)} В, "
                      f"{_dec(snap.num('GeneratorFrequency') or 0)} Гц")
-    lines.append(f"Солнце за сегодня: {fmt_kwh(snap.num('PVDailyPowerGenerationActive'))}")
-    lines.append(fmt_age(snap))
     if snap.age_seconds is not None and snap.age_seconds > stale_minutes * 60:
-        lines.append("Внимание: данные устарели. Возможно, на станции нет интернета.")
+        lines.append("⚠️ Данные устарели. Возможно, на станции нет интернета.")
+    lines.append(f"ℹ️ {fmt_age(snap)}")
     return "\n".join(lines)
 
 
 def start_of_day(ts: float) -> float:
     return datetime.fromtimestamp(ts).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-
-
-def _pct(value: float) -> str:
-    """Whole percent, halves rounded up (as Math.round in the Worker)."""
-    return f"{math.floor(value + 0.5)}%"
 
 
 def load_day_energy(snap: Snapshot, storage: Storage, midnight: float,
@@ -337,71 +349,71 @@ def load_day_energy(snap: Snapshot, storage: Storage, midnight: float,
         return None
 
 
-def energy_lines(snap: Snapshot, e: DayEnergy) -> list[str]:
-    """Grid and battery lines of /today from our own readings (energy.py)."""
-    n = snap.num
-    lines: list[str] = []
-    if e.grid_in is not None:
-        lines.append(f"Из сети: ≈{fmt_kwh(e.grid_in)}, в сеть: {fmt_kwh(n('DailyGridFeedIn'))}")
-        lines.append("  (из сети: примерно, по мощности сети между замерами; "
-                     "только то, что взял инвертор, а не весь дом)")
-        if not e.grid_from_midnight and e.grid_from is not None:
-            lines.append(f"  Сеть считается с {fmt_clock(e.grid_from)}: раньше замеров нет")
-    else:
-        lines.append(f"Из сети: нет данных (мало замеров), в сеть: {fmt_kwh(n('DailyGridFeedIn'))}")
-    if e.gaps:
+def _has_counters(e: DayEnergy | None) -> bool:
+    return e is not None and e.charged is not None and e.discharged is not None and e.baseline_at is not None
+
+
+def energy_warnings(e: DayEnergy | None) -> list[str]:
+    """⚠️ lines about today's figures: late start, gaps, a balance that does not add up, fallbacks."""
+    out: list[str] = []
+    if not _has_counters(e):
+        out.append("⚠️ Заряд и отдача из дневных счётчиков инвертора: зарядку от сети они не видят")
+    elif not e.baseline_at_midnight:
+        out.append(f"⚠️ Счёт с {fmt_clock(e.baseline_at)}: замера около полуночи нет")
+    elif e.grid_from is not None and not e.grid_from_midnight:
+        out.append(f"⚠️ Сеть считается с {fmt_clock(e.grid_from)}: замера около полуночи нет")
+    if e is not None and e.gaps:
         shown = ", ".join(f"{fmt_clock(a)}–{fmt_clock(b)}" for a, b in e.gaps[:3])
         more = f" и ещё {len(e.gaps) - 3}" if len(e.gaps) > 3 else ""
-        lines.append(f"  Пропуски в замерах, не учтены: {shown}{more}")
+        out.append(f"⚠️ Пропуски в замерах, не учтены: {shown}{more}")
+    b = e.balance if e is not None else None
+    if b is not None and not b.ok:
+        out.append(f"⚠️ Цифры батареи не сходятся: {_pct(b.soc_start)} → {_pct(b.soc_end)}, "
+                   f"а по счётчикам должно быть ≈{_pct(b.expected)}")
+    return out
 
-    if e.charged is not None and e.discharged is not None and e.baseline_at is not None:
-        lines.append(f"Батарея: заряжено {fmt_kwh(e.charged)}, отдано {fmt_kwh(e.discharged)}")
-        if not e.baseline_at_midnight:
-            lines.append(f"  (по общим счётчикам инвертора с {fmt_clock(e.baseline_at)}: замера около полуночи нет)")
+
+def today_text(snap: Snapshot, stats: Mapping[str, Any] | None, energy: DayEnergy | None) -> str:
+    """The /today text from the snapshot, our own stats and today's energy figures (None: daily counters)."""
+    if not snap.points:
+        return "Данных инвертора пока нет."
+    n = snap.num
+    with_stats = bool(stats and stats["n"] and stats["soc_min"] is not None and stats["soc_max"] is not None)
+    peak = f" (пик {fmt_w(stats['pv_peak'])})" if with_stats and stats["pv_peak"] is not None else ""
+    soc = snap.battery_soc
+    day_range = f" (за день {stats['soc_min']:.0f}–{stats['soc_max']:.0f}%)" if with_stats else ""
+    counters = _has_counters(energy)
+    charged = energy.charged if counters else n("DailyChargingEnergy")
+    discharged = energy.discharged if counters else n("DailyDischargingEnergy")
+    ok = " ✅ сходится" if counters and energy.balance is not None and energy.balance.ok else ""
+    kwh = lambda v: "?" if v is None else _dec(v)  # noqa: E731
+    grid_in = energy.grid_in if energy is not None else None
+    sent = f"в сеть: {kwh(n('DailyGridFeedIn'))}"
+
+    lines = [f"📅 Сегодня, {fmt_date(snap.now)}", "",
+             f"☀️ Солнце: {fmt_kwh(n('PVDailyPowerGenerationActive'))}{peak}",
+             f"🔋 Батарея: {'нет данных' if soc is None else f'сейчас {_pct(soc)}'}{day_range}",
+             f"   заряжено {kwh(charged)} · отдано {kwh(discharged)} кВт·ч{ok}"]
+    if grid_in is None:
+        lines.append(f"🔌 Из сети: нет данных · {sent}")
     else:
-        lines.append(f"Батарея: заряжено {fmt_kwh(n('DailyChargingEnergy'))}, "
-                     f"отдано {fmt_kwh(n('DailyDischargingEnergy'))}")
-        lines.append("  (дневные счётчики инвертора: зарядку от сети они не видят)")
-
-    b = e.balance
-    if b is not None:
-        path = f"{_pct(b.soc_start)} → {_pct(b.soc_end)}"
-        if b.ok:
-            lines.append(f"Баланс батареи сходится: {path}, по счётчикам ≈{_pct(b.expected)} "
-                         f"(допуск ±{_pct(b.tolerance)} на потери)")
-        else:
-            lines.append(f"Внимание: баланс батареи не сходится: {path}, а по счётчикам должно быть "
-                         f"≈{_pct(b.expected)} (допуск ±{_pct(b.tolerance)}). "
-                         f"Цифры «заряжено/отдано» могут быть неточными.")
-    return lines
+        lines.append(f"🔌 Из сети: ≈{_dec(grid_in)} кВт·ч · {sent}")
+        lines.append("   Это только то, что взял инвертор, а не весь дом")
+    lines.append(f"🏠 Дом: {fmt_kwh(n('DailyConsumption'))} (видно только при отключениях)")
+    if snap.generator_seen:
+        lines.append(f"🔧 Генератор: {fmt_kwh(n('DailyProductionGenerator'))}")
+    lines.append("")
+    lines.extend(energy_warnings(energy))
+    if snap.device_time is not None and start_of_day(snap.device_time) < start_of_day(snap.now):
+        lines.append(f"⚠️ Последние данные инвертора за {datetime.fromtimestamp(snap.device_time):%d.%m}, "
+                     f"счётчики могут относиться ко вчерашнему дню")
+    lines.append(f"ℹ️ {fmt_age(snap)}")
+    return "\n".join(lines)
 
 
 def format_today(snap: Snapshot, storage: Storage, *, capacity_override_kwh: float | None = None) -> str:
     if not snap.points:
         return "Данных инвертора пока нет."
-    n = snap.num
-    lines = ["Сегодня (счётчики инвертора):",
-             f"Солнце: {fmt_kwh(n('PVDailyPowerGenerationActive'))}",
-             f"Потребление дома: {fmt_kwh(n('DailyConsumption'))} "
-             f"(инвертор считает его только во время отключений света)"]
-    energy = load_day_energy(snap, storage, start_of_day(snap.now), capacity_override_kwh)
-    if energy is not None:
-        lines.extend(energy_lines(snap, energy))
-    else:
-        lines.append(f"Из сети: {fmt_kwh(n('DailyEnergyPurchased'))}, в сеть: {fmt_kwh(n('DailyGridFeedIn'))}")
-        lines.append(f"Батарея: заряжено {fmt_kwh(n('DailyChargingEnergy'))}, "
-                     f"отдано {fmt_kwh(n('DailyDischargingEnergy'))}")
-    if snap.generator_seen:
-        lines.append(f"Генератор: {fmt_kwh(n('DailyProductionGenerator'))}")
-    if n("GenDailyRunTime"):
-        lines.append(f"Счётчик инвертора GenDailyRunTime: {_dec(n('GenDailyRunTime'))} ч "
-                     f"(значение неясно, не обязательно работа генератора)")
-    stats = storage.station_stats_since(start_of_day(snap.now))
-    if stats["n"]:
-        lines.append(f"По нашим замерам ({stats['n']} шт.): заряд батареи от {stats['soc_min']:.0f}% "
-                     f"до {stats['soc_max']:.0f}%, пик солнца {fmt_w(stats['pv_peak'])}")
-    if snap.device_time is not None and start_of_day(snap.device_time) < start_of_day(snap.now):
-        lines.append(f"Внимание: последние данные инвертора за {datetime.fromtimestamp(snap.device_time):%d.%m}, "
-                     f"счётчики могут относиться ко вчерашнему дню.")
-    lines.append(fmt_age(snap))
-    return "\n".join(lines)
+    midnight = start_of_day(snap.now)
+    energy = load_day_energy(snap, storage, midnight, capacity_override_kwh)
+    return today_text(snap, storage.station_stats_since(midnight), energy)

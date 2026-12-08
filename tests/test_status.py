@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 
 import pytest
 
@@ -83,27 +84,25 @@ def test_battery_estimate_below_reserve_is_zero(storage):
 
 def test_status_text(storage):
     text = format_status(snapshot(storage), reserve_percent=20)
-    assert "Солнце: 0 Вт" in text
-    assert "Потребление дома: 704 Вт" in text
-    assert "Батарея: 52%, разряжается 816 Вт" in text
-    assert "Хватит примерно на 4 ч 04 мин" in text
-    assert "примерно: (52% − 20% резерв) × 10,4 кВт·ч [200 А·ч × 51,8 В] ÷ 0,82 кВт (разряд батареи сейчас)" in text
-    assert "Сеть (вход GRID): нет (реле: Break)" in text
-    assert "Солнце за сегодня: 0,4 кВт·ч" in text
-    assert "(2 мин назад)" in text
-    assert "Генератор" not in text  # not running now
-    assert "устарели" not in text
+    assert text.split("\n") == [
+        "☀️ Солнце: сейчас 0 Вт, за сегодня 0,4 кВт·ч",
+        "🏠 Дом: 704 Вт",
+        "🔋 Батарея: 52%, разряжается 816 Вт",
+        "   ⏳ хватит примерно на 4 ч 04 мин (до резерва 20%, при неизменной нагрузке)",
+        "🔌 Сеть: ❌ нет (инвертор отключён от сети)",
+        f"ℹ️ Данные от {datetime.fromtimestamp(STATION_TIME):%H:%M} (2 мин назад)",
+    ]
 
 
 def test_status_shows_running_generator(storage):
     text = format_status(snapshot(storage, device=device_item(GenVoltage="231.0", GeneratorFrequency="50.0")),
                          reserve_percent=20)
-    assert "Генератор: работает, 231 В, 50,0 Гц" in text
+    assert "🔧 Генератор: работает, 231 В, 50,0 Гц" in text
 
 
 def test_status_warns_about_stale_data(storage):
     text = format_status(snapshot(storage, now=STATION_TIME + 25 * 60), reserve_percent=20, stale_minutes=20)
-    assert "Возможно, на станции нет интернета" in text
+    assert "⚠️ Данные устарели. Возможно, на станции нет интернета." in text
 
 
 def test_status_without_data(storage):
@@ -113,15 +112,16 @@ def test_status_without_data(storage):
 def test_today_text(storage):
     snap = snapshot(storage)
     text = format_today(snap, storage)
-    assert "Солнце: 0,4 кВт·ч" in text
-    assert "Потребление дома: 4,8 кВт·ч" in text
+    assert re.match(r"📅 Сегодня, \d+ [а-я]+\n\n", text)
+    assert "☀️ Солнце: 0,4 кВт·ч (пик 0 Вт)" in text
+    assert "🔋 Батарея: сейчас 52% (за день 52–52%)" in text
+    assert "🏠 Дом: 4,8 кВт·ч (видно только при отключениях)" in text
     # one evening reading: the lifetime counters start there, and the text says so
-    assert "Из сети: нет данных (мало замеров), в сеть: 0,0 кВт·ч" in text
-    assert re.search(r"Батарея: заряжено 0,0 кВт·ч, отдано 0,0 кВт·ч\n  \(по общим счётчикам инвертора "
-                     r"с \d\d:\d\d: замера около полуночи нет\)", text)
+    assert "   заряжено 0,0 · отдано 0,0 кВт·ч" in text
+    assert "🔌 Из сети: нет данных · в сеть: 0,0" in text
+    assert re.search(r"⚠️ Счёт с \d\d:\d\d: замера около полуночи нет", text)
     assert "Генератор" not in text
-    assert "Счётчик инвертора GenDailyRunTime: 12,8 ч (значение неясно, не обязательно работа генератора)" in text
-    assert "заряд батареи от 52% до 52%" in text
+    assert "GenDailyRunTime" not in text  # the Worker shows it under the battery button
 
 
 @pytest.mark.parametrize("seconds, text", [(59, "1 мин"), (3600, "1 ч 00 мин"), (5 * 3600 + 7 * 60, "5 ч 07 мин"),
@@ -132,7 +132,7 @@ def test_fmt_duration(seconds, text):
 
 def test_today_shows_generator_when_it_produced_energy(storage):
     snap = snapshot(storage, device=device_item(DailyProductionGenerator="3.20"))
-    assert "Генератор: 3,2 кВт·ч" in format_today(snap, storage)
+    assert "🔧 Генератор: 3,2 кВт·ч" in format_today(snap, storage)
 
 
 def test_real_evening_values_grid_charging_and_induced_gen_voltage(storage):
@@ -140,8 +140,8 @@ def test_real_evening_values_grid_charging_and_induced_gen_voltage(storage):
                "batteryPower": -3521.0, "generationPower": 0.0, "consumptionPower": 0.0, "batterySOC": 57.0}
     device = device_item(GenVoltage="103.2", GeneratorFrequency="0", GridRelayStatus="Pull-in")
     text = format_status(snapshot(storage, station=station, device=device), reserve_percent=20)
-    assert "Батарея: 57%, заряжается 3,52 кВт" in text
-    assert "Батарея заряжается, время разряда не считается" in text
+    assert "🔋 Батарея: 57%, заряжается 3,52 кВт" in text
+    assert "⏳" not in text
     assert "Солнце сейчас покрывает" not in text
     assert "Генератор" not in text
 
@@ -152,7 +152,7 @@ def test_grid_on_hides_zero_load_and_standby_drain(storage):
                "batteryPower": 15.0, "generationPower": 0.0, "consumptionPower": 0.0, "batterySOC": 90.0}
     device = device_item(GridRelayStatus="Pull-in", TotalConsumptionPower="0", UPSLoadPower="0")
     text = format_status(snapshot(storage, station=station, device=device), reserve_percent=20)
-    assert "Потребление дома: не видно, пока есть сеть" in text
-    assert "Потребление дома: 0 Вт" not in text
-    assert "Батарея почти не расходуется" in text
-    assert "Хватит" not in text
+    assert "🏠 Дом: не видно, пока есть сеть" in text
+    assert "Дом: 0 Вт" not in text
+    assert "🔋 Батарея: 90%, разряжается 15 Вт" in text
+    assert "хватит" not in text  # standby, not "22 days left"

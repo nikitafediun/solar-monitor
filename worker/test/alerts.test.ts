@@ -33,31 +33,30 @@ describe("data alerts", () => {
   it("first grid observation is silent, then lost and back", () => {
     const st: AlertStates = {};
     expect(apply(st, dataAlerts(at(T, {}, { GridRelayStatus: "Pull-in" }), st, S))).toEqual([]);
-    expect(apply(st, dataAlerts(at(T + 120, {}, { GridRelayStatus: "Break" }), st, S))).toEqual([expect.stringContaining("Сеть пропала")]);
+    expect(apply(st, dataAlerts(at(T + 120, {}, { GridRelayStatus: "Break" }), st, S))).toEqual(["⚡ Сеть пропала. Дом работает от батареи и солнца.\n🔋 52%, хватит примерно на 4 ч 04 мин (при неизменной нагрузке)"]);
     expect(apply(st, dataAlerts(at(T + 180, {}, { GridRelayStatus: "Break" }), st, S))).toEqual([]);
     const back = apply(st, dataAlerts(at(T + 120 + 3600, {}, { GridRelayStatus: "Pull-in" }), st, S));
-    expect(back[0]).toContain("Сеть вернулась");
-    expect(back[0]).toContain("Её не было около 1 ч 00 мин");
+    expect(back[0]).toBe("✅ Сеть вернулась. Её не было 1 ч 00 мин.\n🔋 Батарея: 52%");
   });
 
   it("battery below 30 %: once, reminder after an hour, recovery at 35 %", () => {
     const st: AlertStates = { grid_off: { active: true, since: T, lastSent: T } };
-    expect(apply(st, dataAlerts(at(T, { batterySOC: 29 }), st, S))).toEqual(["Заряд батареи 29%, ниже порога 30%."]);
+    expect(apply(st, dataAlerts(at(T, { batterySOC: 29 }), st, S))).toEqual(["🪫 Заряд батареи 29%, ниже порога 30%.\n⏳ Хватит примерно на 1 ч 09 мин (при неизменной нагрузке)"]);
     expect(apply(st, dataAlerts(at(T + 600, { batterySOC: 28 }), st, S))).toEqual([]);
-    expect(apply(st, dataAlerts(at(T + 3700, { batterySOC: 27 }), st, S))[0]).toMatch(/^Напоминание/);
+    expect(apply(st, dataAlerts(at(T + 3700, { batterySOC: 27 }), st, S))[0]).toMatch(/^🪫 Напоминание: заряд батареи 27%/);
     expect(apply(st, dataAlerts(at(T + 3800, { batterySOC: 33 }), st, S))).toEqual([]); // inside the margin
-    expect(apply(st, dataAlerts(at(T + 3900, { batterySOC: 35 }), st, S))).toEqual(["Заряд батареи восстановился: 35%."]);
+    expect(apply(st, dataAlerts(at(T + 3900, { batterySOC: 35 }), st, S))).toEqual(["✅ Заряд батареи восстановился: 35%."]);
   });
 
   it("no data for 20 minutes, battery and grid not judged meanwhile, then back", () => {
     const st: AlertStates = {};
     const stale = apply(st, dataAlerts(snap(reading({ batterySOC: 10 }), T + 21 * 60), st, S, "HTTP 503"));
     expect(stale).toHaveLength(1);
-    expect(stale[0]).toContain("Нет новых данных уже 21 мин");
+    expect(stale[0]).toContain("📡 Нет новых данных уже 21 мин");
     expect(stale[0]).toContain("Облако Deye тоже не отвечает: HTTP 503");
     expect(apply(st, dataAlerts(snap(reading({ batterySOC: 10 }), T + 25 * 60), st, S))).toEqual([]);
     const fresh = reading({ lastUpdateTime: T + 40 * 60 });
-    expect(apply(st, dataAlerts(snap(fresh, T + 41 * 60), st, S))[0]).toContain("Данные снова поступают");
+    expect(apply(st, dataAlerts(snap(fresh, T + 41 * 60), st, S))[0]).toContain("✅ Данные снова поступают");
   });
 });
 
@@ -85,7 +84,7 @@ describe("failure alerts", () => {
     const st: AlertStates = {};
     expect(apply(st, failureAlerts({ kind: "auth_rejected", error: "Incorrect password" }, st, T, S, q, 0))[0]).toContain("Deye отклонил вход");
     expect(apply(st, failureAlerts({ kind: "paused" }, st, T + 300, S, q, 5))).toEqual([]);
-    expect(apply(st, failureAlerts({ kind: "ok" }, st, T + 600, S, q, 10))).toEqual(["Вход в Deye снова работает, сбор данных идёт."]);
+    expect(apply(st, failureAlerts({ kind: "ok" }, st, T + 600, S, q, 10))).toEqual(["✅ Вход в Deye снова работает, сбор данных идёт."]);
   });
 
   it("80 % of the quota: once per month, recovery in the next month", () => {
@@ -131,7 +130,7 @@ describe("notify (D1 + fake Telegram)", () => {
     const tg = new Telegram("TEST", { fetch: f.fetch });
     const r1 = await notify(db, tg, 42, collected, settings, T + 60, 5);
     expect(r1.sent).toEqual(["battery_low"]);
-    expect(f.requests[0]!.body).toMatchObject({ chat_id: 42, text: "Заряд батареи 20%, ниже порога 30%." });
+    expect(f.requests[0]!.body).toMatchObject({ chat_id: 42, text: "🪫 Заряд батареи 20%, ниже порога 30%.\n⏳ Хватит примерно на 0 мин (при неизменной нагрузке)" });
 
     const r2 = await notify(db, tg, 42, collected, settings, T + 120, 10);
     expect(r2.sent).toEqual([]);
@@ -157,12 +156,14 @@ describe("notify (D1 + fake Telegram)", () => {
     const tg = new Telegram("TEST", { fetch: f.fetch });
     const r1 = await notify(db, tg, 42, collected, settings, at2100, 2);
     expect(r1.sent).toContain("daily_summary");
-    const summary = f.requests.find((q) => String(q.body.text).startsWith("Сводка за день"))!;
-    expect(summary.body.text).toContain("Потребление дома: 4,8 кВт·ч");
+    const summary = f.requests.find((q) => String(q.body.text).startsWith("📋 Сводка за день"))!;
+    expect(summary.body.text).toMatch(/^📋 Сводка за день\n\n📅 Сегодня, 7 декабря\n/);
+    expect(summary.body.text).toContain("🏠 Дом: 4,8 кВт·ч");
     expect(summary.body.text).toContain("замера около полуночи нет");
+    expect(summary.body.text).toContain("\n\nСейчас:\n☀️ Солнце: сейчас");
     const before = f.requests.length;
     await notify(db, tg, 42, collected, settings, at2100 + 300, 7);
-    expect(f.requests.filter((q) => String(q.body.text).startsWith("Сводка")).length).toBe(1);
+    expect(f.requests.filter((q) => String(q.body.text).startsWith("📋 Сводка")).length).toBe(1);
     expect(f.requests.length).toBe(before); // the repeated run sends nothing new
   });
 });

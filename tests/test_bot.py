@@ -90,7 +90,7 @@ def test_status_command_replies_with_current_values(service, session):
     asyncio.run(make_command_handlers(service)["status"](update, None))
 
     text = update.effective_message.reply_text.await_args.args[0]
-    assert "Батарея: 52%" in text and "Хватит примерно на" in text and "реле: Break" in text
+    assert "🔋 Батарея: 52%" in text and "хватит примерно на" in text and "🔌 Сеть: ❌ нет" in text
 
 
 def test_today_command(service, session):
@@ -98,7 +98,7 @@ def test_today_command(service, session):
     service.collector.collect_once()
     update = fake_update(OWNER)
     asyncio.run(make_command_handlers(service)["today"](update, None))
-    assert "Потребление дома: 4,8 кВт·ч" in update.effective_message.reply_text.await_args.args[0]
+    assert "🏠 Дом: 4,8 кВт·ч" in update.effective_message.reply_text.await_args.args[0]
 
 
 def test_status_before_any_data(service):
@@ -118,7 +118,7 @@ def test_poll_cycle_sends_alerts_to_owner_only(service, session, clock):
 
     clock.now += 30 * 60  # cloud keeps returning the same old reading
     msgs = asyncio.run(run_poll_cycle(service, bot, OWNER))
-    assert len(msgs) == 1 and msgs[0].startswith("Нет новых данных")
+    assert len(msgs) == 1 and msgs[0].startswith("📡 Нет новых данных")
     bot.send_message.assert_awaited_once_with(chat_id=OWNER, text=msgs[0])
 
 

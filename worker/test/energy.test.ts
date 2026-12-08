@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { balance, computeDayEnergy, loadDayEnergy, type EnergyPoint } from "../src/energy";
 import { buildReading } from "../src/parse";
-import { formatToday, Snapshot, type Reading } from "../src/status";
+import { formatBattery, formatToday, Snapshot, type Reading } from "../src/status";
 import { dayEnergyPoints, insertReadingStatement } from "../src/store";
 import day from "../../tests/fixtures/energy_day.json";
 import { clone, fixtures, freshDb } from "./helpers";
@@ -27,7 +27,7 @@ function readingAt21(): Reading {
   };
   for (const p of item.dataList) if (p.key in values) p.value = values[p.key];
   item.collectionTime = AT_21;
-  return buildReading(100001, { ...clone(fixtures.stationLatest), lastUpdateTime: AT_21 }, item, AT_21) as unknown as Reading;
+  return buildReading(100001, { ...clone(fixtures.stationLatest), lastUpdateTime: AT_21, batterySOC: 95 }, item, AT_21) as unknown as Reading;
 }
 const snapAt21 = () => new Snapshot(readingAt21(), AT_21 + 60, TZ);
 
@@ -128,41 +128,63 @@ describe("balance", () => {
 });
 
 describe("formatToday with our own energy figures", () => {
+  const stats = { n: 253, socMin: 59, socMax: 96, pvPeak: 160 };
+
   it("shows the 8 December summary as it should have been", () => {
-    const text = formatToday(snapAt21(), { n: 253, socMin: 59, socMax: 96, pvPeak: 0 }, computeDayEnergy(dec8, MIDNIGHT, CAPACITY));
-    expect(text).toContain("Батарея: заряжено 6,5 кВт·ч, отдано 4,0 кВт·ч");
-    expect(text).toContain("Из сети: ≈7,0 кВт·ч, в сеть: 0,0 кВт·ч");
-    expect(text).toContain("только то, что взял инвертор, а не весь дом");
-    expect(text).toContain("Баланс батареи сходится: 75% → 95%, по счётчикам ≈100% (допуск ±19% на потери)");
-    expect(text).toContain("Счётчик инвертора GenDailyRunTime: 7,9 ч"); // left as it was
-    expect(text).not.toContain("заряжено 0,1");
-    expect(text).not.toContain("Пропуски");
-    expect(text).not.toContain("замера около полуночи нет");
+    const text = formatToday(snapAt21(), stats, computeDayEnergy(dec8, MIDNIGHT, CAPACITY));
+    expect(text.split("\n")).toEqual([
+      "📅 Сегодня, 8 декабря",
+      "",
+      "☀️ Солнце: 0,1 кВт·ч (пик 160 Вт)",
+      "🔋 Батарея: сейчас 95% (за день 59–96%)",
+      "   заряжено 6,5 · отдано 4,0 кВт·ч ✅ сходится", // the inverter's daily counter said 0.1
+      "🔌 Из сети: ≈7,0 кВт·ч · в сеть: 0,0",
+      "   Это только то, что взял инвертор, а не весь дом",
+      "🏠 Дом: 4,8 кВт·ч (видно только при отключениях)",
+      "",
+      "ℹ️ Данные от 21:00 (1 мин назад)",
+    ]);
   });
 
   it("names the start time, the gaps and a failed balance", () => {
     const holey = dec8.filter((p) => p.t >= MIDNIGHT + 3 * 3600 && (p.t < MIDNIGHT + 10 * 3600 || p.t > MIDNIGHT + 12 * 3600));
     const e = computeDayEnergy(holey, MIDNIGHT, CAPACITY);
     e.balance = balance(75, 95, 0.1, 4.0, CAPACITY);
-    const text = formatToday(snapAt21(), null, e);
-    expect(text).toMatch(/по общим счётчикам инвертора с 03:0\d: замера около полуночи нет/);
-    expect(text).toMatch(/Сеть считается с 03:0\d: раньше замеров нет/);
-    expect(text).toMatch(/Пропуски в замерах, не учтены: 09:5\d–12:0\d/);
-    expect(text).toContain("Внимание: баланс батареи не сходится: 75% → 95%, а по счётчикам должно быть ≈36%");
+    const text = formatToday(snapAt21(), stats, e);
+    expect(text).toMatch(/\n⚠️ Счёт с 03:0\d: замера около полуночи нет\n/);
+    expect(text).toMatch(/\n⚠️ Пропуски в замерах, не учтены: 09:5\d–12:0\d\n/);
+    expect(text).toContain("\n⚠️ Цифры батареи не сходятся: 75% → 95%, а по счётчикам должно быть ≈36%\n");
+    expect(text).not.toContain("✅");
   });
 
   it("falls back to the inverter's daily counters, with a warning, when the lifetime ones are missing", () => {
     const e = computeDayEnergy(dec8.map((p) => ({ ...p, chargeTotal: null, dischargeTotal: null })), MIDNIGHT, CAPACITY);
-    const text = formatToday(snapAt21(), null, e);
-    expect(text).toContain("Батарея: заряжено 0,1 кВт·ч, отдано 4,0 кВт·ч");
-    expect(text).toContain("зарядку от сети они не видят");
-    expect(text).not.toContain("Баланс");
+    const text = formatToday(snapAt21(), stats, e);
+    expect(text).toContain("   заряжено 0,1 · отдано 4,0 кВт·ч\n");
+    expect(text).toContain("🔌 Из сети: ≈7,0 кВт·ч"); // the grid estimate does not need the counters
+    expect(text).toContain("⚠️ Заряд и отдача из дневных счётчиков инвертора: зарядку от сети они не видят");
   });
 
-  it("keeps the old text when the figures could not be loaded", () => {
-    const text = formatToday(snapAt21(), null, null);
-    expect(text).toContain("Из сети: 0,0 кВт·ч, в сеть: 0,0 кВт·ч");
-    expect(text).toContain("Батарея: заряжено 0,1 кВт·ч, отдано 4,0 кВт·ч");
+  it("still answers when the figures could not be loaded", () => {
+    const text = formatToday(snapAt21(), stats, null);
+    expect(text).toContain("   заряжено 0,1 · отдано 4,0 кВт·ч\n");
+    expect(text).toContain("🔌 Из сети: нет данных · в сеть: 0,0");
+    expect(text).toContain("⚠️ Заряд и отдача из дневных счётчиков инвертора");
+  });
+});
+
+describe("formatBattery with our own energy figures", () => {
+  it("shows today's energy and the balance in detail", () => {
+    const text = formatBattery(snapAt21(), { reservePercent: 20, capacityOverrideKwh: CAPACITY, batteryLowPercent: 30 }, computeDayEnergy(dec8, MIDNIGHT, CAPACITY));
+    expect(text).toContain("Запас сейчас: ≈9,5 кВт·ч из 10,0\n");
+    expect(text).toContain("За сегодня: заряжено 6,5 · отдано 4,0 кВт·ч\n   ✅ сходится: 75% → 95%, по счётчикам ≈100% (допуск ±19%)\n");
+    expect(text).toContain("⚙️ GenDailyRunTime: 7,9 ч (значение неясно)");
+  });
+
+  it("marks a balance that does not add up", () => {
+    const e = computeDayEnergy(dec8, MIDNIGHT, CAPACITY);
+    e.balance = balance(75, 95, 0.1, 4.0, CAPACITY);
+    expect(formatBattery(snapAt21(), { reservePercent: 20 }, e)).toContain("   ⚠️ не сходится: 75% → 95%, по счётчикам ≈36% (допуск ±12%)");
   });
 });
 

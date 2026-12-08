@@ -24,7 +24,13 @@
  * - d1_error: writing to D1 failed. The state itself lives in D1, so when it
  *   cannot be saved the message is limited to the run at minute 0 (hourly).
  */
-import { fmtDuration, type Snapshot } from "./status";
+import { drainHours, fmtDuration, type Snapshot, type StatusOptions } from "./status";
+
+/** "\n⏳ Хватит примерно на …" when the battery drains, else "". */
+function runtimeNote(snap: Snapshot, o: StatusOptions, prefix: string): string {
+  const h = drainHours(snap, o);
+  return h === null ? "" : `${prefix}${fmtDuration(h * 3600)} (при неизменной нагрузке)`;
+}
 
 export interface AlertState {
   active: boolean;
@@ -70,12 +76,13 @@ export function dataAlerts(
   states: AlertStates,
   s: AlertSettings,
   fetchError: string | null = null,
+  runtime: StatusOptions = { reservePercent: 20 },
 ): Outgoing[] {
   if (!snap.hasData) return [];
   const out = stale(snap, states, s, fetchError);
   const staleNow = out.length ? out[0]!.state.active : Boolean(states["stale_data"]?.active);
   if (staleNow) return out;
-  return [...out, ...battery(snap, states, s), ...grid(snap, states)];
+  return [...out, ...battery(snap, states, s, runtime), ...grid(snap, states, runtime)];
 }
 
 function stale(snap: Snapshot, states: AlertStates, s: AlertSettings, fetchError: string | null): Outgoing[] {
@@ -85,25 +92,25 @@ function stale(snap: Snapshot, states: AlertStates, s: AlertSettings, fetchError
   const active = Boolean(st?.active);
   if (age !== null && age > s.staleMinutes * 60) {
     if (active && !due(st, now, s)) return [];
-    let text = `Нет новых данных уже ${fmtDuration(age)}. Возможно, на станции нет интернета (или выключен логгер).`;
+    let text = `${active ? "Напоминание: нет" : "Нет"} новых данных уже ${fmtDuration(age)}. Возможно, на станции нет интернета (или выключен логгер).`;
     if (fetchError) text += `\nОблако Deye тоже не отвечает: ${fetchError}`;
     return [{
       key: "stale_data",
-      text: (active ? "Напоминание: " : "") + text,
+      text: `📡 ${text}`,
       state: { active: true, since: active ? st!.since : now - age, lastSent: now },
     }];
   }
   if (active) {
     return [{
       key: "stale_data",
-      text: `Данные снова поступают (перерыв около ${fmtDuration(now - (st!.since ?? now))}).`,
+      text: `✅ Данные снова поступают (перерыв около ${fmtDuration(now - (st!.since ?? now))}).`,
       state: off(now),
     }];
   }
   return [];
 }
 
-function battery(snap: Snapshot, states: AlertStates, s: AlertSettings): Outgoing[] {
+function battery(snap: Snapshot, states: AlertStates, s: AlertSettings, runtime: StatusOptions): Outgoing[] {
   const soc = snap.batterySoc;
   const now = snap.now;
   if (soc === null) return [];
@@ -113,17 +120,19 @@ function battery(snap: Snapshot, states: AlertStates, s: AlertSettings): Outgoin
     if (active && !due(st, now, s)) return [];
     return [{
       key: "battery_low",
-      text: `${active ? "Напоминание: заряд" : "Заряд"} батареи ${soc.toFixed(0)}%, ниже порога ${s.batteryLowPercent.toFixed(0)}%.`,
+      text:
+        `🪫 ${active ? "Напоминание: заряд" : "Заряд"} батареи ${soc.toFixed(0)}%, ниже порога ${s.batteryLowPercent.toFixed(0)}%.` +
+        runtimeNote(snap, runtime, "\n⏳ Хватит примерно на "),
       state: { active: true, since: active ? st!.since : now, lastSent: now, detail: soc.toFixed(0) },
     }];
   }
   if (active && soc >= s.batteryLowPercent + s.batteryRecoverMargin) {
-    return [{ key: "battery_low", text: `Заряд батареи восстановился: ${soc.toFixed(0)}%.`, state: off(now) }];
+    return [{ key: "battery_low", text: `✅ Заряд батареи восстановился: ${soc.toFixed(0)}%.`, state: off(now) }];
   }
   return [];
 }
 
-function grid(snap: Snapshot, states: AlertStates): Outgoing[] {
+function grid(snap: Snapshot, states: AlertStates, runtime: StatusOptions): Outgoing[] {
   const on = snap.gridOn;
   const now = snap.now;
   if (on === null) return [];
@@ -136,13 +145,17 @@ function grid(snap: Snapshot, states: AlertStates): Outgoing[] {
   if (!on && !st.active) {
     return [{
       key: "grid_off",
-      text: `Сеть пропала (вход GRID, реле: ${relay}). Дом работает от батареи/солнца.`,
+      text:
+        "⚡ Сеть пропала. Дом работает от батареи и солнца." +
+        (snap.batterySoc === null ? "" : `\n🔋 ${snap.batterySoc.toFixed(0)}%`) +
+        (snap.batterySoc === null ? "" : runtimeNote(snap, runtime, ", хватит примерно на ")),
       state: { active: true, since: now, lastSent: now, detail: relay },
     }];
   }
   if (on && st.active) {
-    let text = `Сеть вернулась (вход GRID, реле: ${relay}).`;
-    if (st.since) text += ` Её не было около ${fmtDuration(now - st.since)}.`;
+    let text = "✅ Сеть вернулась.";
+    if (st.since) text += ` Её не было ${fmtDuration(now - st.since)}.`;
+    if (snap.batterySoc !== null) text += `\n🔋 Батарея: ${snap.batterySoc.toFixed(0)}%`;
     return [{ key: "grid_off", text, state: { ...off(now), detail: relay } }];
   }
   return [];
@@ -175,14 +188,14 @@ export function failureAlerts(
       out.push({
         key: "deye_auth",
         text:
-          "Сбой: Deye отклонил вход (неверный пароль или секрет). Сбор данных на паузе, " +
+          "⛔ Сбой: Deye отклонил вход (неверный пароль или секрет). Сбор данных на паузе, " +
           "чтобы Deye не заблокировал аккаунт.\nЧто делать: README, раздел «If Deye rejects the login»." +
           (status.error ? `\nОтвет Deye: ${status.error}` : ""),
         state: { active: true, since: now, lastSent: now },
       });
     }
   } else if (status.kind === "ok" && auth?.active) {
-    out.push({ key: "deye_auth", text: "Вход в Deye снова работает, сбор данных идёт.", state: off(now) });
+    out.push({ key: "deye_auth", text: "✅ Вход в Deye снова работает, сбор данных идёт.", state: off(now) });
   }
 
   // Deye not answering
@@ -192,7 +205,7 @@ export function failureAlerts(
     if (!down?.active && count >= s.deyeDownRuns) {
       out.push({
         key: "deye_down",
-        text: `Сбой: облако Deye не отвечает (${count} запуска подряд). Ошибка: ${status.error}`,
+        text: `⛔ Сбой: облако Deye не отвечает (${count} запуска подряд). Ошибка: ${status.error}`,
         state: { active: true, since: down?.since ?? now, lastSent: now, count },
       });
     } else {
@@ -202,7 +215,7 @@ export function failureAlerts(
     if (down.active) {
       out.push({
         key: "deye_down",
-        text: `Deye снова работает (сбой длился около ${fmtDuration(now - (down.since ?? now))}).`,
+        text: `✅ Deye снова работает (сбой длился около ${fmtDuration(now - (down.since ?? now))}).`,
         state: { ...off(now), count: 0 },
       });
     } else if (down.count) {
@@ -216,12 +229,12 @@ export function failureAlerts(
     if (!d1?.active && minuteOfHour < 5) {
       out.push({
         key: "d1_error",
-        text: `Сбой: не удалось записать данные в базу D1. Ошибка: ${status.error}`,
+        text: `⛔ Сбой: не удалось записать данные в базу D1. Ошибка: ${status.error}`,
         state: { active: true, since: now, lastSent: now },
       });
     }
   } else if (status.kind === "ok" && d1?.active) {
-    out.push({ key: "d1_error", text: "Запись в базу D1 снова работает.", state: off(now) });
+    out.push({ key: "d1_error", text: "✅ Запись в базу D1 снова работает.", state: off(now) });
   }
 
   // monthly quota
@@ -232,12 +245,12 @@ export function failureAlerts(
       out.push({
         key: "quota_80",
         text:
-          `Использовано ${Math.round((quota.used / quota.limit) * 100)}% месячного лимита вызовов Deye ` +
+          `⚠️ Использовано ${Math.round((quota.used / quota.limit) * 100)}% месячного лимита вызовов Deye ` +
           `(${quota.used} из ${quota.limit}). Стоит реже опрашивать или проверить, кто тратит вызовы.`,
         state: { active: true, since: now, lastSent: now, detail: quota.month },
       });
     } else if (!over && q?.active) {
-      out.push({ key: "quota_80", text: "Расход вызовов Deye снова ниже 80% лимита.", state: off(now) });
+      out.push({ key: "quota_80", text: "✅ Расход вызовов Deye снова ниже 80% лимита.", state: off(now) });
     }
   }
   return out;
