@@ -10,3 +10,4 @@ data/
 CLAUDE.local.md
 docs/FIRST_PROMPT.md
 docs/SETUP_PROMPT.md
+.claude/
